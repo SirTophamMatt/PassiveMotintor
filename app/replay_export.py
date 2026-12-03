@@ -194,7 +194,8 @@ def fire_entities(start, end, geoms):
         states = []
         for _, row in grp.iterrows():
             r = _row_dict(row)
-            if r.get("feed_type") == "burn-area":
+            if r.get("feed_type") == "burn-area" or fire_data.is_fire_ban(
+                    {**r, "source_id": key}):
                 states = []
                 break
             kind = fire_page._kind(r)

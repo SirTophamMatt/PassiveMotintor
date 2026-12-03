@@ -478,7 +478,10 @@ def _frame(df):
     return mark_duplicates(out)
 
 
-_INCIDENT_SQL = ("feed_type NOT IN ('warning', 'burn-area')")
+# Total Fire Ban declarations are not incidents (fire_data.is_fire_ban); the
+# scraper no longer stores them, but rows stored before that stay excluded.
+_INCIDENT_SQL = ("feed_type NOT IN ('warning', 'burn-area') "
+                 f"AND NOT {fire_data.FIRE_BAN_SQL}")
 _STARTED = "COALESCE(created, first_seen)"
 
 

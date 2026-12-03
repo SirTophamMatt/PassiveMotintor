@@ -32,6 +32,7 @@ import logging
 import flask
 
 from app import database
+from app.modules.fire import data as fire_data
 
 log = logging.getLogger(__name__)
 
@@ -242,6 +243,10 @@ def _vic_emergency(include_resolved=False):
 
     for row in df.to_dict("records"):
         if not _valid(row.get("latitude"), row.get("longitude")):
+            continue
+        if fire_data.is_fire_ban(row):
+            # A Total Fire Ban declaration (a whole district), stored before
+            # the scraper stopped keeping them: not an incident.
             continue
 
         feed_type = _clean(row.get("feed_type")).lower()

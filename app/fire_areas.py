@@ -38,6 +38,7 @@ import numpy as np
 import pandas as pd
 
 from app import database
+from app.modules.fire.data import FIRE_BAN_SQL as _FIRE_BAN_SQL
 
 log = logging.getLogger(__name__)
 
@@ -171,9 +172,12 @@ def _dt(value):
 # --------------------------------------------------------------------------- #
 # Recording (called by the fire collector)
 # --------------------------------------------------------------------------- #
+# A Total Fire Ban (a whole district's polygon) is never a fire polygon: see
+# `fire_data.is_fire_ban`.
 _FIRE_POLYGON_SQL = (
     "SELECT source_id, geometry FROM fire_incidents "
     "WHERE last_seen = ? AND resolved = 0 AND geometry IS NOT NULL "
+    f"AND NOT {_FIRE_BAN_SQL} "
     "AND (feed_type = 'burn-area' "
     "     OR (COALESCE(feed_type, '') != 'warning' "
     "         AND LOWER(TRIM(COALESCE(category1, ''))) = 'fire'))")

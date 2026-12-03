@@ -1501,6 +1501,25 @@ what should I be watching* — and is useful **on its own, before anyone generat
 - Historical `fire_timeseries.active_fires` rows are as recorded. `app/fire.py` is an old, unrouted
   copy of the Fire page (the live one is `app/pages/fire.py`). Tests: `tests/test_fire_counts.py`.
 
+## Total Fire Bans are not fires (2026-12-03)
+- **Found on the first live TFB day:** the fire wall's Burnt area read **4,366,989 ha**. VicEmergency
+  publishes each district's TFB as an **incident** with `category1` **Fire** (`sourceFeed`
+  `cfa-fdrtfb`, id `tfb/<District>/<dd-mm-yyyy>`, `category2` "Total Fire Ban", status "TOTAL FIRE
+  BAN IN FORCE") and the **whole fire district** as its polygon (Mallee ≈ 4.36 M ha). `is_fire` took
+  it for a fire, so it was an Active Fire, an area of operation (pulling in every burn area in the
+  Mallee), a recorded fire polygon, a sidebar-log incident and a watchdog "🔥 New incident" webhook.
+- **Fix:** `fire_data.is_fire_ban(row)` (id prefix / category2 / sourceFeed — works on a feed
+  feature, a stored row or a journal state) and its SQL twin `FIRE_BAN_SQL`. The scraper **does not
+  store** TFB features (`_is_fire_ban_feature`; the FDR tool already records TFB days from CFA's own
+  feed); a row stored before the fix is resolved by the normal sweep. `is_incident`/`is_fire` are
+  False for one, and the readers of stored history leave old rows out: `active_incidents` /
+  `latest_counts` / `categories`, `fire_areas._FIRE_POLYGON_SQL`, `stats._INCIDENT_SQL`, the ticker
+  log, `/api` (`_vic_emergency`), `replay.fire_at` and the replay export. `fire_timeseries` rows
+  from that day keep their recorded counts (+1 fire per district under a TFB).
+- Real feature: `tests/fixtures/osom_tfb_mallee_20261203.json`. Tests: `tests/test_fire_ban.py`.
+- Not done: a TFB-districts map layer (would need the feature stored somewhere other than
+  `fire_incidents`).
+
 ## Newsroom wall — /wall/news (built 2026-10-02)
 - **The Intelligence Feed as a live TV news desk** (`app/pages/news_wall.py`, public, a `wall.SCENARIOS`
   row). A bit of fun on real data: every word is a stored feed entry or a `situation` count.
