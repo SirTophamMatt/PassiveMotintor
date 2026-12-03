@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 
 from app import database, history, intel_feed, tags
+from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
 from app.modules.weather import data as weather_data
 
@@ -107,7 +108,10 @@ def format_duration(delta):
 # Historical layer frames — fed to the SHARED unified-map renderers
 # --------------------------------------------------------------------------- #
 def fire_at(when):
-    return history.state_at(history.FIRE, when)
+    # Total Fire Ban declarations were journalled as Fire incidents (whole
+    # district polygons) before the scraper stopped storing them: not drawn.
+    return fire_data.without_fire_bans(history.state_at(history.FIRE, when),
+                                       "entity_key")
 
 
 def roads_at(when):

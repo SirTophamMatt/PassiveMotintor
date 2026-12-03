@@ -19,6 +19,47 @@ _TS_COLS = ("created", "updated", "first_seen", "last_seen")
 # footprint. Neither is ever counted as a fire.
 NOT_INCIDENT_FEED_TYPES = ("warning", "burn-area")
 
+# A Total Fire Ban declaration. VicEmergency publishes one per fire district per
+# day as an INCIDENT with category1 "Fire" (sourceFeed `cfa-fdrtfb`, id
+# `tfb/<District>/<dd-mm-yyyy>`, category2 "Total Fire Ban", status "TOTAL FIRE
+# BAN IN FORCE") and the WHOLE district as its polygon — the Mallee alone is
+# ~4.4 million ha. It is a restriction, not a fire: counted as one it became a
+# 4-million-hectare "burnt area" on the fire wall (first live TFB, 2026-12-03).
+# The scraper does not store them (the FDR tool records TFB days from CFA's own
+# feed); this predicate also keeps rows stored before that out of every count.
+FIRE_BAN_SOURCE_FEED = "cfa-fdrtfb"
+FIRE_BAN_ID_PREFIX = "tfb/"
+FIRE_BAN_CATEGORY = "total fire ban"
+# The same test in SQL, for queries over stored rows (resolved ones included).
+FIRE_BAN_SQL = ("(LOWER(COALESCE(source_id, '')) LIKE 'tfb/%' "
+                "OR LOWER(TRIM(COALESCE(category2, ''))) = 'total fire ban')")
+
+
+def _lower(value):
+    if value is None or value != value:            # None / NaN
+        return ""
+    return str(value).strip().lower()
+
+
+def is_fire_ban(row):
+    """True for a Total Fire Ban declaration: a stored row, a journal state, or
+    the feed's own properties (`id` / `sourceFeed`)."""
+    sid = _lower(row.get("source_id") or row.get("id"))
+    return (sid.startswith(FIRE_BAN_ID_PREFIX)
+            or _lower(row.get("category2")) == FIRE_BAN_CATEGORY
+            or _lower(row.get("source_feed") or row.get("sourceFeed"))
+            == FIRE_BAN_SOURCE_FEED)
+
+
+def without_fire_bans(df, id_col="source_id"):
+    """`df` minus its Total Fire Ban rows. A state-journal frame keys rows by
+    `entity_key` (pass it as `id_col`); its category2 is in the state."""
+    if df is None or df.empty:
+        return df
+    keep = [not is_fire_ban({**r, "source_id": r.get(id_col)})
+            for r in df.to_dict("records")]
+    return df[keep]
+
 
 def is_warning(row):
     return str(row.get("feed_type") or "").strip().lower() == "warning"
@@ -26,7 +67,7 @@ def is_warning(row):
 
 def is_incident(row):
     return (str(row.get("feed_type") or "").strip().lower()
-            not in NOT_INCIDENT_FEED_TYPES)
+            not in NOT_INCIDENT_FEED_TYPES) and not is_fire_ban(row)
 
 
 def is_fire(row):
@@ -48,9 +89,10 @@ def classify(warning_level=None, category1=None, feed_type=None):
 
 def active_incidents(category=None, warnings_only=False):
     """Currently-active incidents/warnings, most recently updated first.
-    Excludes historical burn areas (see burn_areas())."""
+    Excludes historical burn areas (see burn_areas()) and Total Fire Ban
+    declarations (see is_fire_ban())."""
     query = ("SELECT * FROM fire_incidents "
-             "WHERE resolved = 0 AND feed_type != 'burn-area'")
+             f"WHERE resolved = 0 AND feed_type != 'burn-area' AND NOT {FIRE_BAN_SQL}")
     params = []
     if warnings_only:
         query += " AND feed_type = 'warning'"
@@ -68,7 +110,7 @@ def categories():
     """Distinct category1 values among active rows (for the page filter)."""
     df = database.read_df(
         "SELECT DISTINCT category1 FROM fire_incidents "
-        "WHERE resolved = 0 AND feed_type != 'burn-area' "
+        f"WHERE resolved = 0 AND feed_type != 'burn-area' AND NOT {FIRE_BAN_SQL} "
         "AND category1 IS NOT NULL ORDER BY category1")
     return df["category1"].tolist()
 
@@ -86,7 +128,7 @@ def latest_counts():
     """Headline counts of active events for KPI cards."""
     df = database.read_df(
         "SELECT feed_type, category1, warning_level FROM fire_incidents "
-        "WHERE resolved = 0 AND feed_type != 'burn-area'")
+        f"WHERE resolved = 0 AND feed_type != 'burn-area' AND NOT {FIRE_BAN_SQL}")
     if df.empty:
         return {"total": 0, "incidents": 0, "active_fires": 0, "emergency": 0,
                 "watch_act": 0, "advice": 0}

@@ -7,11 +7,14 @@ keyed by its stable feed id, marks anything no longer present (or Safe/Complete)
 as resolved, and writes a per-cycle ``fire_timeseries`` row (KPI counts + a
 continuity heartbeat).
 
-The feed also carries planned-burn boundary polygons (``feedType`` ``burn-area``)
-which are static plan data, not live events — those are skipped. All other
-categories are kept (fire, storm/tree-down, rescue, met warnings, ...) so the
-page can present fire first but still surface everything. No auth: the feed is
-public. It is served gzip-encoded, so the raw bytes are decompressed on read.
+The feed also carries historical DELWP burn-area footprints (``feedType``
+``burn-area``): stored, but kept out of live counts. Total Fire Ban
+declarations (published as Fire *incidents* with the whole fire district as
+their polygon) are NOT stored — they are restrictions, not events, and the FDR
+tool records them from CFA's own feed (see ``fire_data.is_fire_ban``). All
+other categories are kept (fire, storm/tree-down, rescue, met warnings, ...) so
+the page can present fire first but still surface everything. No auth: the feed
+is public. It is served gzip-encoded, so the raw bytes are decompressed on read.
 """
 import gzip
 import json
@@ -161,6 +164,14 @@ def _extract(feature):
     }
 
 
+def _is_fire_ban_feature(feature, row):
+    """A Total Fire Ban declaration (see `fire_data.is_fire_ban`), read from
+    the extracted row plus the feed's `sourceFeed`, which is not stored."""
+    props = feature.get("properties") or {}
+    return fire_data.is_fire_ban(
+        {**row, "source_feed": _flat(props.get("sourceFeed"))})
+
+
 def _is_resolved(status):
     return str(status or "").strip().lower() in RESOLVED_STATUSES
 
@@ -245,13 +256,22 @@ def fetch_fire_data():
     if features is None:
         return 0
 
-    rows = []
+    rows, fire_bans = [], 0
     for feature in features:
         row = _extract(feature)
-        if row["source_id"]:
-            # Burn areas (historical DELWP burn footprints) are kept for the
-            # map's toggleable "burn scars" layer but excluded from live counts.
-            rows.append(row)
+        if not row["source_id"]:
+            continue
+        if _is_fire_ban_feature(feature, row):
+            # A Total Fire Ban: a whole district's restriction, not an
+            # incident. Not stored, so it is never a fire, an area of
+            # operation or a 4-million-hectare "burnt area"; one stored before
+            # this check is resolved by the sweep below like any row that left
+            # the feed.
+            fire_bans += 1
+            continue
+        # Burn areas (historical DELWP burn footprints) are kept for the
+        # map's toggleable "burn scars" layer but excluded from live counts.
+        rows.append(row)
 
     inserted = updated = 0
     for row in rows:
@@ -284,6 +304,8 @@ def fetch_fire_data():
         "watch_act": levels["watch and act"],
         "advice": levels["advice"],
     }])
-    log.info("Fire fetch: %d features (%d new, %d updated), %d active events",
-             len(rows), inserted, updated, len(active))
+    log.info("Fire fetch: %d features (%d new, %d updated), %d active events"
+             "%s", len(rows), inserted, updated, len(active),
+             f", {fire_bans} Total Fire Ban declaration(s) not stored"
+             if fire_bans else "")
     return inserted

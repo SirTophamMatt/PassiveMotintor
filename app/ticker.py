@@ -68,6 +68,7 @@ def incident_log():
     df = database.read_df(
         "SELECT source_id, category1, location, status, first_seen "
         "FROM fire_incidents WHERE feed_type NOT IN ('warning', 'burn-area') "
+        f"AND NOT {fire_data.FIRE_BAN_SQL} "
         "ORDER BY first_seen DESC, id DESC LIMIT ?", [LOG_ROWS])
     if df.empty:
         return [html.Div("No incidents yet.", className="side-log-empty")]
