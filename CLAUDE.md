@@ -79,6 +79,9 @@ Chrome installed for the power scraper / EM-COP launch (chromedriver auto-manage
 - BoM flood data is public (no auth). Melbourne timezone for power timestamps.
 
 ## Current status
+**EM-COP access is switched OFF (2026-12-17)** — see the section of that name below. Power
+outages are no longer collected; everything else is unaffected.
+
 Both modules work. The power `forbidden.seam` blocker was resolved in mid-2026 — power
 scraping populates KPIs again. Power occasionally needs a human to sign into EM-COP and
 acknowledge system messages; this is handled **out-of-band** in a separate browser (the
@@ -1860,6 +1863,28 @@ Builds the SCC **State Operational Summary** PowerPoint from a form at `/intel/s
   the journal), an outage's suburbs in the briefing/Overview PDF tables, the meaning of EM-COP
   columns 1 and 3 (look in `power_table_sample.html`, saved once per run next to the DB), a
   real EM-COP table fixture. Tests: `tests/test_power_outages.py`, `tests/test_localities.py`.
+
+## EM-COP access switched off (2026-12-17)
+- **Owner's instruction: the monitor must not go to EM-COP.** `config.EMCOP_ENABLED = False` — a
+  CODE constant on purpose, not a config.json key: a deployed config.json the Settings page has
+  ever saved carries `power.autostart: true`, which would override any default. Turning it back on
+  is a deliberate code change (and the shipped value is pinned by `tests/test_emcop_off.py`).
+- **Every path that could reach EM-COP refuses:** `manager.start_power` (Admin Start, boot
+  autostart, `restart_power`) returns `EMCOP_DISABLED_MESSAGE` before a scraper is built;
+  `power_wanted` is False, so the watchdog neither restarts power nor starts it once credentials
+  appear; `PowerScraper.scrape_cycle` / `_init_driver` raise; the quick-launch (`launch_emcop`,
+  `_launch`) refuses. Admin's Start is disabled with the reason, the Overview hides the Launch
+  EM-COP panel and shows "Power: Switched off", Settings says the stored login is unused.
+- **Stored power data is history only.** With nothing collected the last outages stayed
+  `restored = 0` forever, so the CURRENT readers (`power.data.latest_totals` → None,
+  `active_outages` / `map_outages` / `outage_events` → empty, `api_intel._power()` → [], the feed's
+  outage context lines) return nothing: every map, wall, strip, briefing and PDF then shows "—"
+  rather than old outages as live. History readers (timeseries, ranges, `outage(ref)`, the journal
+  for Replay/export) are unchanged. The /power page states it is switched off, and Power is left
+  out of the source-freshness lists (it is no longer a source, so not "stale" everywhere).
+- Tests: conftest's autouse `emcop_on` runs the power feature's own tests with it ON (so the
+  feature stays correct for the day it returns); `tests/test_emcop_off.py` checks the OFF state.
+- `power_debug.html` (a Chrome error page from a failed EM-COP load) was untracked and gitignored.
 
 ## Backlog (not started)
 Full flood+power PDF *sitrep* (beyond the Overview snapshot) · dedicated flood map PAGE (gauge

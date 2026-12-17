@@ -6,7 +6,8 @@ Saved to config.json (gitignored) — credentials are never hardcoded.
 from dash import Input, Output, State, dcc, html
 
 from app import auth
-from app.config import CONFIG_FILE, load_config, save_config
+from app.config import (CONFIG_FILE, EMCOP_DISABLED_MESSAGE, emcop_enabled,
+                        load_config, save_config)
 
 
 def _field(label, field_id, value, input_type="text", **kwargs):
@@ -26,6 +27,10 @@ def layout():
         html.Div([
             html.Div([
                 html.H4("EM-COP Credentials"),
+                (None if emcop_enabled() else html.Div(
+                    EMCOP_DISABLED_MESSAGE + " These are not used; clear both "
+                    "boxes and Save to remove the stored login from config.json.",
+                    className="stats-note")),
                 _field("Username", "set-username", cfg["emcop"]["username"]),
                 _field("Password", "set-password", cfg["emcop"]["password"],
                        input_type="password"),

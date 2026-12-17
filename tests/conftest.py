@@ -12,7 +12,11 @@ os.environ["UM_DATA_DIR"] = tempfile.mkdtemp(prefix="um-tests-")
 
 import pytest  # noqa: E402
 
-from app import database  # noqa: E402
+from app import config, database  # noqa: E402
+
+# The value shipped in app/config.py, read before any fixture can patch it —
+# tests/test_emcop_off.py asserts it is still False.
+SHIPPED_EMCOP_ENABLED = config.EMCOP_ENABLED
 
 FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -31,3 +35,12 @@ def db(monkeypatch, tmp_path):
     monkeypatch.setattr(database, "BACKUP_DIR", str(tmp_path / "backups"))
     database.init_db()
     return path
+
+
+@pytest.fixture(autouse=True)
+def emcop_on(monkeypatch):
+    """EM-COP access is switched OFF in production (config.EMCOP_ENABLED). The
+    power feature's own tests still run as if it were on, so the feature stays
+    correct for the day it is switched back; tests/test_emcop_off.py sets it
+    off again and checks that nothing reaches EM-COP."""
+    monkeypatch.setattr(config, "EMCOP_ENABLED", True)

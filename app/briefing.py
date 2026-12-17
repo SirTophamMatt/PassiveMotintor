@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 
 from app import database, intel_feed
-from app.config import load_config
+from app.config import emcop_enabled, load_config
 from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
 from app.modules.flood import trend as flood_trend
@@ -688,6 +688,11 @@ def _sources(cfg, now):
             "SELECT MAX(timestamp) AS last FROM power_timeseries"), power_interval),
         ("Storm", lambda: storm_data.heartbeat_summary()[1], minutes("storm")),
     ]
+    if not emcop_enabled():
+        # Switched off on purpose (config.EMCOP_ENABLED): power is no longer a
+        # source, so it is not listed — rather than flagged stale on every
+        # briefing, wall and status strip from now on.
+        specs = [spec for spec in specs if spec[0] != "Power"]
 
     out = []
     for name, get_last, interval in specs:

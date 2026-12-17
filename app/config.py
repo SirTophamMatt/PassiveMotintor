@@ -32,6 +32,26 @@ if _DATA_DIR:
 
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
+# EM-COP access is SWITCHED OFF (2026-12-17, owner's instruction): nothing in
+# the app may open a session to EM-COP. The power scraper never starts (boot
+# autostart, Admin Start, the watchdog's restart and its start-once-credentials-
+# appear all refuse), the scraper refuses to log in even if constructed, and the
+# EM-COP quick-launch refuses. While it is off, power data is history only: the
+# "current" readers in modules/power/data.py return nothing, so the last
+# outages collected are never shown as live.
+# A CODE constant, not a config.json key, on purpose: a deployed config.json
+# that the Settings page has ever saved carries power.autostart=true, which
+# would override any default. Turning EM-COP back on is a deliberate code change.
+EMCOP_ENABLED = False
+
+EMCOP_DISABLED_MESSAGE = ("EM-COP access is switched off: power outage "
+                          "information is no longer collected from EM-COP.")
+
+
+def emcop_enabled():
+    """Whether anything may contact EM-COP (see EMCOP_ENABLED)."""
+    return bool(EMCOP_ENABLED)
+
 # The old projects live one level above the unified_monitor folder.
 LEGACY_ROOT = os.path.dirname(BASE_DIR)
 

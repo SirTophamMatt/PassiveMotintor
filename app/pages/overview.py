@@ -5,7 +5,7 @@ from dash import Input, Output, dcc, html
 
 from app import auth, ui
 from app.collector import manager
-from app.config import load_config
+from app.config import emcop_enabled, load_config
 from app.modules.emcop import launcher
 from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
@@ -23,7 +23,7 @@ def _emcop_panel():
     components are always present but hidden for non-admins, so the status-poll
     callback always has its output to write to; the launch itself is re-checked
     server-side."""
-    hidden = not auth.is_admin()
+    hidden = not auth.is_admin() or not emcop_enabled()
     return html.Div([
         html.H4("EM-COP"),
         html.P("Open EM-COP in a browser window, logged in with your saved credentials."),
@@ -312,6 +312,10 @@ def register_callbacks(app):
         storm_s = status["storm"]
 
         def line(label, s, extra=""):
+            if s.get("disabled"):
+                return html.Div([html.Strong(label + ": "), html.Span(
+                    "Switched off — no longer collected from EM-COP",
+                    className="muted")], style={"marginBottom": "6px"})
             parts = [html.Strong(label + ": "), ui.status_pill(s["running"])]
             if extra:
                 parts.append(html.Span(" " + extra))

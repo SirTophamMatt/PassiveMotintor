@@ -11,7 +11,8 @@ import time
 from datetime import datetime
 
 from app import intel_feed
-from app.config import load_config, credentials_set
+from app.config import (EMCOP_DISABLED_MESSAGE, credentials_set,
+                        emcop_enabled, load_config)
 from app.modules.fdr import scraper as fdr_scraper
 from app.modules.fire import scraper as fire_scraper
 from app.modules.flood import scraper as flood_scraper
@@ -376,6 +377,10 @@ class CollectorManager:
 
     # --- power ---------------------------------------------------------------
     def start_power(self):
+        if not emcop_enabled():
+            # Hard off (config.EMCOP_ENABLED): refuse before anything is built,
+            # so no Chrome is started and no login is attempted.
+            return False, EMCOP_DISABLED_MESSAGE
         with self._lock:
             if self._power and self._power.is_alive():
                 return False, "Power collection is already running."
@@ -418,6 +423,10 @@ class CollectorManager:
         return cfg["flood"].get("autostart", True)
 
     def power_wanted(self, cfg):
+        # The watchdog restarts (and, once credentials appear, starts) power
+        # only while this is true — never while EM-COP access is switched off.
+        if not emcop_enabled():
+            return False
         if self._power_desired is not None:
             return self._power_desired
         return cfg["power"].get("autostart", False)
@@ -518,7 +527,9 @@ class CollectorManager:
             localities.autofetch()
         except Exception:
             log.exception("Autostart locality boundaries failed")
-        if cfg["power"].get("autostart", False):
+        if not emcop_enabled():
+            log.info("Autostart power: skipped — %s", EMCOP_DISABLED_MESSAGE)
+        elif cfg["power"].get("autostart", False):
             try:
                 ok, msg = self.start_power()
                 log.info("Autostart power: %s", msg)
@@ -546,6 +557,8 @@ class CollectorManager:
             },
             "power": {
                 "running": power_alive,
+                # EM-COP access switched off in code (config.EMCOP_ENABLED).
+                "disabled": not emcop_enabled(),
                 **(self._power.status if self._power else {}),
             },
             "fire": {

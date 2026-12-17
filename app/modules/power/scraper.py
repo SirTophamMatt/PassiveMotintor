@@ -15,6 +15,7 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 
 from app import chrome, database
+from app.config import EMCOP_DISABLED_MESSAGE, emcop_enabled
 from app.modules.power import outages
 
 log = logging.getLogger(__name__)
@@ -111,6 +112,10 @@ class PowerScraper:
 
     # --- session management -------------------------------------------------
     def _init_driver(self):
+        # Belt and braces: the collector already refuses to start while EM-COP
+        # access is switched off, but no browser is ever opened for it either.
+        if not emcop_enabled():
+            raise RuntimeError(EMCOP_DISABLED_MESSAGE)
         options = Options()
         # EM-COP detects headless Chrome and silently drops the session, so the
         # browser is visible by default. Set power.headless=true in config only
@@ -389,6 +394,10 @@ class PowerScraper:
 
     # --- one collection cycle -------------------------------------------------
     def scrape_cycle(self):
+        if not emcop_enabled():
+            # Close any session left from before the switch-off; fetch nothing.
+            self.stop()
+            raise RuntimeError(EMCOP_DISABLED_MESSAGE)
         with self._lock:
             self.ensure_session()
             try:

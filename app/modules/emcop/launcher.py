@@ -21,6 +21,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
 from app import chrome
+from app.config import EMCOP_DISABLED_MESSAGE, emcop_enabled
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +69,9 @@ def _prune_drivers():
 
 
 def _launch(cfg):
+    if not emcop_enabled():
+        _set_status(EMCOP_DISABLED_MESSAGE, False)
+        return
     emcop = cfg["emcop"]
     username = emcop["username"]
     try:
@@ -124,6 +128,8 @@ def _launch(cfg):
 
 def launch_emcop(cfg):
     """Starts the launch in a background thread. Returns immediately."""
+    if not emcop_enabled():
+        return EMCOP_DISABLED_MESSAGE
     if get_status()["busy"]:
         return "A launch is already in progress."
     if not (cfg["emcop"]["username"] and cfg["emcop"]["password"]):
