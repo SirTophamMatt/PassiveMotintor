@@ -1,5 +1,11 @@
 # Secrets / local config — never commit
 config.json
+# The server's deploy secrets and its data volume (docker-compose ./data), and
+# the `tar czf pm-backup-….tgz data/` backups DEPLOY.md makes next to them —
+# they hold the DB and config.json with credentials. The repo is public.
+.env
+data/
+pm-backup-*.tgz
 
 # Data
 *.db
