@@ -15,6 +15,9 @@ data/
 **/*.db-shm
 **/*.log
 **/config.json
+# DEPLOY.md's `tar czf pm-backup-….tgz data/` backups sit in the checkout:
+# each one is the whole data volume (DB + config.json with credentials).
+**/pm-backup-*.tgz
 **/pager_debug.html
 **/opsum_debug_*
 .venv/
