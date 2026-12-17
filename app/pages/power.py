@@ -20,6 +20,7 @@ from dash.exceptions import PreventUpdate
 
 from app import localities, ui
 from app.collector import manager
+from app.config import EMCOP_DISABLED_MESSAGE, emcop_enabled
 from app.modules.power import data as power_data
 from app.modules.power import outages
 
@@ -54,6 +55,11 @@ TABLE_COLUMNS = [("outage_ref", "Outage ID"), ("localities", "Localities"),
 def layout():
     return html.Div([
         html.H2("Power Outages"),
+        # EM-COP switched off: the empty map/table below means "not looking",
+        # not "no outages" — that must be said on the page itself.
+        (None if emcop_enabled() else html.Div(
+            EMCOP_DISABLED_MESSAGE + " Nothing on this page is current; past "
+            "outages remain in Replay and the export.", className="stats-note")),
         html.Div([
             html.Div([
                 html.H4("Collector"),
@@ -418,6 +424,9 @@ def register_callbacks(app):
         Input("power-interval", "n_intervals"))
     def collector_status(_):
         s = manager.status()["power"]
+        if s.get("disabled"):
+            return html.Div([html.Strong("Status: "),
+                             html.Span("Switched off (EM-COP access disabled)")])
         parts = [html.Strong("Status: "), ui.status_pill(s["running"])]
         if s.get("last_run"):
             parts.append(html.Span(

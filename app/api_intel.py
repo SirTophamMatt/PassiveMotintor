@@ -32,6 +32,7 @@ import logging
 import flask
 
 from app import database
+from app.config import emcop_enabled
 from app.modules.fire import data as fire_data
 
 log = logging.getLogger(__name__)
@@ -453,6 +454,8 @@ def _power(include_resolved=False):
     """Outages positioned through the geocode cache. The outage table stores a
     place name only, so an outage with no cached geocode has nowhere to draw."""
     where = "" if include_resolved else "WHERE po.restored = 0"
+    if not include_resolved and not emcop_enabled():
+        return []   # EM-COP switched off: the last outages seen are not current
     df = database.read_df(
         "SELECT po.outage_ref, po.location, po.customers_off, po.type, po.first_seen,"
         " po.last_seen, po.restored, po.duration_mins, gc.latitude, gc.longitude"

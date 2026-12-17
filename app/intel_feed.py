@@ -51,7 +51,7 @@ import numpy as np
 import pandas as pd
 
 from app import database
-from app.config import load_config
+from app.config import emcop_enabled, load_config
 from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
 from app.modules.flood import trend as flood_trend
@@ -1005,7 +1005,8 @@ def _context_sources():
         "SELECT o.outage_ref, o.location, o.customers_off, o.type, o.first_seen, "
         "       g.latitude, g.longitude "
         "FROM power_outages o JOIN geocode_cache g ON g.location = o.location "
-        "WHERE o.restored = 0 AND g.latitude IS NOT NULL")
+        "WHERE o.restored = 0 AND g.latitude IS NOT NULL"
+        + ("" if emcop_enabled() else " AND 0"))   # off: nothing is current
     gauges = flood_data.map_gauges()
     if not gauges.empty:
         gauges = gauges[gauges["priority"] < 4]

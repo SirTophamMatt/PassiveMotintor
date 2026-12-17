@@ -4,12 +4,20 @@
 Two shapes: per-LOCALITY rows (`power_outages`, one per suburb listed under an
 outage, each carrying its outage's `outage_ref`) and per-OUTAGE rows
 (`power_outage_events`). See outages.py for how an outage keeps its ID.
+
+While EM-COP access is switched off (config.EMCOP_ENABLED) nothing is collected,
+so the outages last seen would otherwise stay "active" forever. The CURRENT
+readers (`latest_totals`, `active_outages`, `outage_events` and what builds on
+them) therefore return nothing: not looking is not the same as no outages, and
+the last-collected figures must never be presented as live. History readers
+(timeseries, ranges, a single outage, the journal for Replay) are unaffected.
 """
 import json
 
 import pandas as pd
 
 from app import database, localities
+from app.config import emcop_enabled
 from app.modules.power import outages
 
 
@@ -51,6 +59,8 @@ def outages_in_range(start, end):
 
 
 def latest_totals():
+    if not emcop_enabled():
+        return None
     df = database.read_df(
         "SELECT * FROM power_timeseries ORDER BY timestamp DESC LIMIT 1")
     if df.empty:
@@ -63,6 +73,10 @@ def active_outages(include_planned=True, min_customers=0):
     geocode cache and the `outage_ref` each locality is listed under. A
     suburb on two outages is two rows — use `outages.customers_total` /
     `outage_count` to count outages, never `len()` or a plain sum."""
+    if not emcop_enabled():
+        return pd.DataFrame(columns=["outage_ref", "location", "customers_off",
+                                     "type", "first_seen", "last_seen",
+                                     "latitude", "longitude", "duration_mins"])
     df = database.read_df(
         "SELECT o.outage_ref, o.location, o.customers_off, o.type, o.first_seen, "
         "       o.last_seen, g.latitude, g.longitude "
@@ -125,6 +139,9 @@ def _json_list(raw):
 def outage_events(include_planned=True, min_customers=0):
     """Active OUTAGES, one row each: ref, type, customers, localities listed
     (`locations`, EM-COP order), `label` ("Belgrave, Tecoma +3")."""
+    if not emcop_enabled():
+        return _event_frame(database.read_df(
+            f"SELECT {_EVENT_COLS} FROM power_outage_events WHERE 0"))
     df = _event_frame(database.read_df(
         f"SELECT {_EVENT_COLS} FROM power_outage_events WHERE restored = 0 "
         "ORDER BY customers_off DESC, first_seen"))

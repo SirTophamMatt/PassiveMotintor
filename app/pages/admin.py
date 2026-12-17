@@ -16,7 +16,8 @@ from app import auth, feedback, github_issues, localities, mailer, notify
 from app import tags as tag_store
 from app import ui
 from app.collector import manager
-from app.config import load_config, save_config
+from app.config import (EMCOP_DISABLED_MESSAGE, emcop_enabled, load_config,
+                        save_config)
 from app.modules.storm.scraper import radar_ids as storm_radar_ids
 from app.watchdog import supervisor
 
@@ -190,7 +191,12 @@ def _panel():
             ], className="panel"),
             html.Div([
                 html.H4("Power collection"),
-                html.Button("Start", id="admin-power-start", className="btn btn-primary"),
+                (None if emcop_enabled() else html.Div(
+                    EMCOP_DISABLED_MESSAGE + " Start is refused until it is "
+                    "switched back on in code (config.EMCOP_ENABLED).",
+                    className="stats-note")),
+                html.Button("Start", id="admin-power-start", className="btn btn-primary",
+                            disabled=not emcop_enabled()),
                 html.Button("Stop", id="admin-power-stop", className="btn"),
                 dcc.Checklist(
                     id="admin-power-headless",

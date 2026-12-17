@@ -26,6 +26,8 @@ pager_debug.html
 # EM-COP outage table as the power scraper saw it (one copy per run), and
 # locality-boundary responses that could not be understood.
 power_table_sample.html
+# The page the power scraper saw when it could not find the dashboard.
+power_debug.html
 localities_debug_*.txt
 
 # Fire Danger Ratings tool (Intel): workbook backups, run lock, unparseable
