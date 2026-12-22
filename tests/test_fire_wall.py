@@ -762,3 +762,73 @@ def test_a_burn_area_published_before_the_window_is_not_new():
     _published_burn("pb", NOW - timedelta(hours=8), NOW - timedelta(hours=20))
     snap = _areas(window=6)
     assert fa.events(snap) == []
+
+
+# --------------------------------------------------------------------------- #
+# One fire published twice (live 2026-12-22): a point with "197.97 Ha." plus a
+# separate burn-area footprint of 191.5 ha read as 389 ha burnt.
+# --------------------------------------------------------------------------- #
+def _footprint(sid="fp", lon=145.0, lat=-37.0, d=0.007, created=None):
+    put(sid, square(lon, lat, d, point=False), feed_type="burn-area",
+        category=None, lat=lat, lon=lon, location="Rocklands Road",
+        seen=NOW - timedelta(days=2), created=created or NOW - timedelta(days=2))
+
+
+def test_a_fires_footprint_is_not_added_to_its_reported_size():
+    _point_fire(size="197.97 Ha.")
+    _footprint()
+    snap = _areas()
+    area = fa.area_for_member(snap["areas"], "pt")
+    assert "fp" in area.member_ids()
+    assert area.area_ha == pytest.approx(197.97)
+    assert "198 ha burnt" in str(fiw.focus_card(area, snap, "rotate", NOW))
+
+
+def test_a_footprint_goes_to_the_sized_fire_not_a_nearer_repeat_record():
+    # Else the repeat's area counts the footprint and the statewide tile still
+    # holds the fire twice.
+    _point_fire(size="197.97 Ha.")
+    _footprint(lat=-37.012)
+    put("esta", None, lat=-37.012, lon=145.0)
+    database.execute("UPDATE fire_incidents SET size = 'Large' WHERE source_id = 'esta'")
+    areas = _areas()["areas"]
+    assert "fp" in fa.area_for_member(areas, "pt").member_ids()
+    assert sum(a.area_ha for a in areas) == pytest.approx(197.97)
+
+
+def test_a_footprint_measures_a_fire_whose_size_is_only_a_word():
+    _point_fire(size="Small")
+    _footprint()
+    area = fa.area_for_member(_areas()["areas"], "pt")
+    assert area.area_ha == pytest.approx(
+        fa.area_ha(fa.polygons_only(square(145.0, -37.0, 0.007, point=False))), rel=0.03)
+
+
+def test_a_separate_burn_area_further_away_still_counts():
+    _point_fire(size="50 ha")
+    _footprint(lat=-37.035)                 # ~3 km off: linked, not its footprint
+    area = fa.area_for_member(_areas()["areas"], "pt")
+    assert "fp" in area.member_ids() and area.area_ha > 50
+
+
+def test_growth_seen_in_both_the_size_and_the_footprint_counts_once():
+    _point_fire(size="198 ha")
+    journal_size("pt", "100 ha", NOW - timedelta(hours=1))
+    journal_size("pt", "198 ha", NOW - timedelta(minutes=5))
+    _footprint()
+    history("fp", square(145, -37, 0.005, point=False), NOW - timedelta(hours=1))
+    history("fp", square(145, -37, 0.007, point=False), NOW - timedelta(minutes=2))
+    area = fa.area_for_member(_areas()["areas"], "pt")
+    assert area.grown_ha == pytest.approx(98)
+    assert area.step_at == NOW - timedelta(minutes=2)
+
+
+def test_footprint_growth_counts_when_the_reported_size_has_not_moved():
+    _point_fire(size="198 ha")
+    journal_size("pt", "198 ha", NOW - timedelta(hours=1))
+    _footprint()
+    history("fp", square(145, -37, 0.005, point=False), NOW - timedelta(hours=1))
+    history("fp", square(145, -37, 0.007, point=False), NOW - timedelta(minutes=2))
+    snap = _areas()
+    area = fa.area_for_member(snap["areas"], "pt")
+    assert area.grown_ha == pytest.approx(snap["changes"]["fp"].grown_ha) and area.grown_ha

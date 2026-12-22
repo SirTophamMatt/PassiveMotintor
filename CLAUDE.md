@@ -1359,6 +1359,13 @@ what should I be watching* — and is useful **on its own, before anyone generat
      (last recorded within `PREDECESSOR_LOOKBACK_HOURS` before the window), `AreaChange.predecessor`.
   Area cards in the list also show the time of the latest change. Test run: Grass Fire Charlie has no
   polygon and grows by reported size only (`fire_demo.CHARLIE_HA`).
+- **One fire, one measure (2026-12-22).** DEECA publishes a fire as a POINT with a size ("197.97 Ha.")
+  AND its shape as a separate `burn-area` feature (191.5 ha); the wall added them and showed 389 ha.
+  A burn area within `FOOTPRINT_KM` (2, same as `stats.BURN_FIRE_KM`) of a fire with reported
+  hectares is that fire's footprint: it joins that fire (even if a repeat ESTA record is nearer), is
+  drawn, but the REPORTED figure — what VicEmergency shows — is the burnt area. A fire sized only in
+  words ("Small") is measured by its footprint. Growth likewise: the reported change, else the
+  footprint's, never both.
 - **graph_calm.js `wdFocus`.** keepView held a map at any view it had seen before, so rotating BACK to
   an area did not move it. A figure can now send `layout.meta.wdFocus`: the requested view is
   honoured whenever the focus changes; within one focus the viewer's pan/zoom is kept as before.
