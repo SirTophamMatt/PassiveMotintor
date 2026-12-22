@@ -66,6 +66,11 @@ SLIVER_M = 10.0
 # A burn-area feature counts as current when the feed dates it within this
 # many days (older ones are the historical DELWP footprints, see CLAUDE.md).
 BURN_AREA_RECENT_DAYS = 7
+# A burn-area footprint this close to a fire whose size is REPORTED in hectares
+# is that fire's own footprint: the same ground, published twice (the incident
+# as a point + "197.97 Ha.", its shape as a separate burn-area feature). Same
+# distance as `stats.BURN_FIRE_KM`.
+FOOTPRINT_KM = 2.0
 CACHE_SECONDS = 45
 # A burn-area polygon that first appears inside the window is compared with the
 # polygon it replaced (a re-issue under a new feed id) when that one was last
@@ -572,7 +577,7 @@ class OperationArea:
     name: str
     members: list = field(default_factory=list)
     level: str = None         # most severe warning level in the area
-    area_ha: float = 0.0      # burnt area now (union of its fire polygons)
+    area_ha: float = 0.0      # burnt area now (see `_area`: one measure per fire)
     grown_ha: float = 0.0     # inside the window
     reduced_ha: float = 0.0
     step_at: datetime = None  # newest shape change in the area
@@ -720,6 +725,23 @@ def focus_view(bounds, width_px=1100, height_px=700, pad=1.35,
             round(float(zoom), 2))
 
 
+def _is_mapped(m):
+    return m.geom is not None and m.geom.geom_type in ("Polygon", "MultiPolygon")
+
+
+def _reported_ha(m, sizes):
+    """A fire's reported hectares when they are its measure of burnt area:
+    None for a mapped fire (its polygon is) or a size that is only a word."""
+    if m.role != "fire" or _is_mapped(m):
+        return None
+    sc = (sizes or {}).get(m.id)
+    return sc.size_ha if sc is not None else parse_ha(m.size)
+
+
+def _is_footprint_of(burn, fire):
+    return burn.geom.distance(fire.geom) <= FOOTPRINT_KM * 1000.0
+
+
 def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
     """Build the areas of operation: ONE PER FIRE INCIDENT.
 
@@ -729,8 +751,11 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
 
     * a fire warning joins EVERY fire it is that close to (a warning polygon
       over two fires is part of both pictures);
-    * a moving burn area joins the NEAREST fire only, so its growth is counted
-      once;
+    * a burn area within FOOTPRINT_KM of a fire with reported hectares is that
+      fire's own footprint and joins it, even when another incident (a repeat
+      Triple Zero record, say) is nearer — see `_area` for how it is counted;
+    * any other moving burn area joins the NEAREST fire only, so its growth is
+      counted once;
     * every other member (other incidents, non-fire warnings, static burn
       areas) attaches to the nearest area as context.
 
@@ -753,9 +778,19 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
     fire_geoms = [f.geom for f in fires]
     fire_tree = STRtree(fire_geoms) if fires else None
 
+    sized = [i for i, f in enumerate(fires) if _reported_ha(f, sizes)]
+    footprints = set()
+    for m in members:
+        if m.role != "burn" or not sized:
+            continue
+        i = min(sized, key=lambda i: m.geom.distance(fire_geoms[i]))
+        if _is_footprint_of(m, fires[i]):
+            groups[i].append(m)
+            footprints.add(id(m))
+
     orphans = []
     for m in members:
-        if not m.fire_related or m.role == "fire":
+        if not m.fire_related or m.role == "fire" or id(m) in footprints:
             continue
         hits = nearest_first(fire_tree, fire_geoms, m) if fire_tree else []
         if not hits:
@@ -790,7 +825,7 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
     anchor_geoms = [g for g, _ in anchors]
     anchor_tree = STRtree(anchor_geoms)
     for m in members:
-        if m.fire_related:
+        if m.fire_related or id(m) in footprints:
             continue
         hits = anchor_tree.query(m.geom, predicate="dwithin", distance=link_m)
         if len(hits) == 0:
@@ -817,37 +852,46 @@ def _area(members, changes, sizes=None):
                     key=lambda m: WARNING_RANK.get(m.level, 9))
     area.level = ranked[0].level if ranked else None
 
-    polys = [m.geom for m in burns if m.geom is not None
-             and m.geom.geom_type in ("Polygon", "MultiPolygon")]
-    if polys:
-        area.area_ha = metric_ha(shapely.union_all(polys))
-    for m in burns:
-        ch = changes.get(m.id)
-        if ch is None:
-            continue
-        area.grown_ha += ch.grown_ha
-        area.reduced_ha += ch.reduced_ha
-        if ch.step_at and (area.step_at is None or ch.step_at > area.step_at):
-            area.step_at = ch.step_at
-
-    # Fires with no mapped polygon (most of them): their reported size is the
-    # only measure of burnt area and of growth. A fire whose polygon is mapped
-    # is measured by the polygon, never twice.
+    # One fire, one measure. A fire with no polygon of its own is measured by
+    # its reported hectares — the figure VicEmergency shows — and the burn-area
+    # footprints published for it are the same ground, so they are drawn but
+    # never added on top. Every other polygon counts by its union.
+    measured = {}                               # fire id -> reported ha
     for m in fires:
-        if m.geom is not None and m.geom.geom_type in ("Polygon", "MultiPolygon"):
-            continue
+        ha = _reported_ha(m, sizes)
+        if ha:
+            measured[m.id] = ha
+    footprints = {b.id for b in members if b.role == "burn" and any(
+        f.id in measured and _is_footprint_of(b, f) for f in fires)}
+    polys = [m.geom for m in burns if _is_mapped(m) and m.id not in footprints]
+    area.area_ha = sum(measured.values())
+    if polys:
+        area.area_ha += metric_ha(shapely.union_all(polys))
+
+    # Growth follows the same rule: the reported size's change, or the
+    # footprint's when the reported figure has not moved.
+    size_moved = False
+    for m in fires:
         sc = sizes.get(m.id)
-        ha = sc.size_ha if sc is not None else parse_ha(m.size)
-        area.area_ha += ha or 0.0
-        if sc is None:
+        if sc is None or _is_mapped(m):
             continue
         area.grown_ha += sc.grown_ha
         area.reduced_ha += sc.reduced_ha
+        size_moved = size_moved or sc.changed
         if sc.changed or sc.step_at:
             area.reported.append((m, sc))
         if sc.step_at and (sc.grown_ha or sc.reduced_ha) and (
                 area.step_at is None or sc.step_at > area.step_at):
             area.step_at = sc.step_at
+    for m in burns:
+        ch = changes.get(m.id)
+        if ch is None:
+            continue
+        if not (size_moved and m.id in footprints):
+            area.grown_ha += ch.grown_ha
+            area.reduced_ha += ch.reduced_ha
+        if ch.step_at and (area.step_at is None or ch.step_at > area.step_at):
+            area.step_at = ch.step_at
 
     # Name: the largest fire, else the first fire, else the worst warning.
     def size(m):
