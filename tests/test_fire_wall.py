@@ -832,3 +832,32 @@ def test_footprint_growth_counts_when_the_reported_size_has_not_moved():
     snap = _areas()
     area = fa.area_for_member(snap["areas"], "pt")
     assert area.grown_ha == pytest.approx(snap["changes"]["fp"].grown_ha) and area.grown_ha
+
+
+# --------------------------------------------------------------------------- #
+# CFA pager summary
+# --------------------------------------------------------------------------- #
+def test_pager_summary_lists_escalated_jobs_first():
+    from app.modules.pager import data as pager_data, scraper
+    msgs = [("@@ALERT 06233 NOSTC1 TRUCK FIRE (661823) F CCORO F260926602 [CORO]", 0),
+            ("MAKE TANKERS 5 F260926602 [CORO]", 5),
+            ("@@ALERT 09124 ALARC1 ASE (354767) F CMTEL F260926603 [MTEL]", 10),
+            ("TANKER TRAWT1 REQUIRED F260926700 [TRAW]", 7)]
+    scraper.store(scraper.build_rows(
+        [{"capcode": "0240608", "alias": None, "message": m,
+          "sent_at": NOW.replace(minute=minute)} for m, minute in msgs], _stamp(NOW)))
+    jobs = pager_data.jobs(24, now=NOW + timedelta(minutes=30))
+    assert fiw.pager_rows(jobs) == [
+        ("F260926700", "—", "Tanker req ×1"),       # no call type: dash, not NaN
+        ("F260926602", "NOSTC1", "MAKE Tankers 5"),
+        ("F260926603", "ALARC1", "—")]
+    text = str(fiw.pager_summary(jobs, _stamp(NOW)))
+    assert "3 jobs, 2 escalated" in text and "checked 14:00" in text
+
+
+def test_pager_summary_without_data():
+    from app.modules.pager import data as pager_data
+    jobs = pager_data.jobs(24, now=NOW)
+    assert fiw.pager_rows(jobs) == []
+    assert "No pager data collected yet" in str(fiw.pager_summary(jobs))
+    assert "0 jobs" in str(fiw.pager_summary(jobs, _stamp(NOW)))
