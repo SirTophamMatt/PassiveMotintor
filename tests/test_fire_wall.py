@@ -861,3 +861,10 @@ def test_pager_summary_without_data():
     assert fiw.pager_rows(jobs) == []
     assert "No pager data collected yet" in str(fiw.pager_summary(jobs))
     assert "0 jobs" in str(fiw.pager_summary(jobs, _stamp(NOW)))
+
+
+def test_pager_summary_is_hidden_by_default():
+    page = str(fiw.layout())
+    toggle = page[page.index("id='fiw-cfa-toggle'") - 200:][:400]
+    assert "value=[]" in toggle
+    assert "id='fiw-cfa', className='fiw-cfa', style={'display': 'none'}" in page

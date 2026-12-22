@@ -230,7 +230,7 @@ def layout(test=False):
             dcc.Checklist(id="fiw-cfa-toggle",
                           options=[{"label": " Show CFA pager summary",
                                     "value": "show"}],
-                          value=["show"], className="display-options",
+                          value=[], className="display-options",
                           persistence=True, persistence_type="local"),
             *wall.map_style_option("fiw-map-style"),
             html.Div("Remembered by this browser only.",
@@ -277,7 +277,8 @@ def layout(test=False):
                                 style={"display": "none"}),
                 ], className="fiw-side-head"),
                 html.Div(id="fiw-list", className="fiw-list"),
-                html.Div(id="fiw-cfa", className="fiw-cfa"),
+                html.Div(id="fiw-cfa", className="fiw-cfa",
+                         style={"display": "none"}),
             ], className="wall-panel fiw-side"),
         ], className="fiw-body"),
     ], className="wall-page fiw-page")
