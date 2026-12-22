@@ -1221,6 +1221,15 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .fiw-card-meta { font-size: 13px; }
 .fiw-card-change { font-size: 14px; }
 .fiw-more { font-size: 13px; padding: 4px 2px; }
+/* CFA pager summary, below the areas: they share the side panel's height. */
+.fiw-cfa { flex: 0 1 auto; max-height: 45%; min-height: 0; display: flex; flex-direction: column;
+    gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.fiw-cfa-scroll { min-height: 0; overflow-y: auto; padding-bottom: 32px; }
+.fiw-cfa table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.fiw-cfa th { position: sticky; top: 0; background: var(--bg-panel); color: var(--muted);
+    font-size: 12px; text-align: left; padding: 3px 6px; white-space: nowrap; }
+.fiw-cfa td { padding: 4px 6px; border-top: 1px solid var(--border); vertical-align: top; }
+.fiw-cfa-esc td { background: rgba(214, 39, 40, 0.18); font-weight: 600; }
 .fiw-test-badge { padding: 6px 12px; border-radius: 8px; font-weight: 800; letter-spacing: 1px;
     background: repeating-linear-gradient(45deg, #ffd400 0 10px, #111 10px 20px); color: #fff;
     text-shadow: 0 0 3px #000, 0 0 3px #000; white-space: nowrap; }
@@ -1231,6 +1240,7 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
     .fiw-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .fiw-body { grid-template-columns: minmax(0, 1fr); }
     .fiw-map { height: 65vh; }
+    .fiw-cfa { max-height: 50vh; }
     .fiw-focus { width: calc(100% - 24px); max-height: 45%; }
 }
 

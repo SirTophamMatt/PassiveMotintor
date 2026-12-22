@@ -1309,6 +1309,10 @@ what should I be watching* — and is useful **on its own, before anyone generat
   (▶ Resume rotation). Tiles: fire incidents, areas, the three FIRE-related warning levels (never
   summed), burnt area (ha), areas growing in the window. Options (rotation, statewide in rotation,
   link distance 2/5/10/20 km, change window 1–24 h) and layer chips persist per browser.
+- **CFA pager summary (2026-12-22):** under the area list, F-number / call type / escalation for every
+  job paged in the last 24 h (`pager_data.jobs`; all call types, escalated first). Options "Show CFA
+  pager summary" hides it, per browser; hidden runs no query. The test run never shows real jobs.
+  NB `fiw-pager` is the rotation dots; the CFA panel is `fiw-cfa`.
 - **Model `app/fire_areas.py`** (UI-free). `build_areas` makes **one area per fire incident —
   incidents are never grouped** (2026-10-11; it used to union-find nearby fires into one area). Within
   `link_km` (shapely STRtree `dwithin`) of a fire: a fire warning (`is_fire_warning`: "fire"/"burn" in

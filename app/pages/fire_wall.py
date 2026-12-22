@@ -30,6 +30,7 @@ import plotly.graph_objects as go
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
 
 from app import auth, basemap, fire_areas, fire_demo, map_icons, shell, situation
+from app.modules.pager import data as pager_data
 from app.pages import wall
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,9 @@ TAKEOVER_SECONDS = 45
 FLASH_SECONDS = 15 * 60
 AREAS_LISTED = 12
 MEMBERS_LISTED = 7
+# CFA pager summary (side panel): jobs paged in the last PAGER_HOURS.
+PAGER_HOURS = 24
+PAGER_LISTED = 30
 
 GROWTH_COLOUR = "#ff1744"
 REDUCTION_COLOUR = "#2979ff"
@@ -222,6 +226,12 @@ def layout(test=False):
             html.Div("Red = burnt now but not at the start of the window; blue "
                      "= no longer mapped as burnt. The latest change breathes.",
                      className="display-panel-note"),
+            html.Div("Side panel", className="display-panel-label"),
+            dcc.Checklist(id="fiw-cfa-toggle",
+                          options=[{"label": " Show CFA pager summary",
+                                    "value": "show"}],
+                          value=["show"], className="display-options",
+                          persistence=True, persistence_type="local"),
             *wall.map_style_option("fiw-map-style"),
             html.Div("Remembered by this browser only.",
                      className="display-panel-note"),
@@ -267,6 +277,7 @@ def layout(test=False):
                                 style={"display": "none"}),
                 ], className="fiw-side-head"),
                 html.Div(id="fiw-list", className="fiw-list"),
+                html.Div(id="fiw-cfa", className="fiw-cfa"),
             ], className="wall-panel fiw-side"),
         ], className="fiw-body"),
     ], className="wall-page fiw-page")
@@ -470,6 +481,48 @@ def area_list(snap, flashes):
         cards.append(html.Div(f"+{len(areas) - AREAS_LISTED} more — they stay in "
                               "the rotation", className="muted fiw-more"))
     return cards
+
+
+def pager_rows(jobs):
+    """(f_number, call type, escalation) per job from `pager_data.jobs`:
+    escalated jobs first, each group most recently paged first. A job with no
+    call type or escalation gets a dash, never a blank."""
+    if jobs is None or jobs.empty:
+        return []
+
+    def text(value):
+        return value if isinstance(value, str) and value else "—"  # None / NaN
+
+    ordered = jobs.sort_values("escalated", ascending=False, kind="stable")
+    return [(j["f_number"], text(j["incident_type"]), text(j["escalation"]))
+            for j in ordered.to_dict("records")]
+
+
+def pager_summary(jobs, last_cycle=None):
+    """The CFA pager panel under the area list. Every CFA call type is listed:
+    pages carry no coordinates, so a job is not tied to an area."""
+    rows = pager_rows(jobs)
+    escalated = int(jobs["escalated"].sum()) if rows else 0
+    checked = f" · checked {str(last_cycle)[11:16]}" if last_cycle else ""
+    out = [html.Div("CFA pager", className="wall-panel-title"),
+           html.Div((f"{len(rows)} job{'s' if len(rows) != 1 else ''}, "
+                     f"{escalated} escalated · last {PAGER_HOURS} h{checked}")
+                    if last_cycle or rows else "No pager data collected yet",
+                    className="muted fiw-card-meta")]
+    if not rows:
+        return out
+    body = [html.Tr([html.Td(v) for v in row],
+                    className="fiw-cfa-esc" if row[2] != "—" else "")
+            for row in rows[:PAGER_LISTED]]
+    out.append(html.Div([
+        html.Table([
+            html.Thead(html.Tr([html.Th(h) for h in
+                                ("F-number", "Call type", "Escalation")])),
+            html.Tbody(body)]),
+        html.Div(f"+{len(rows) - PAGER_LISTED} more on the CFA Pager page",
+                 className="muted fiw-more") if len(rows) > PAGER_LISTED else None,
+    ], className="fiw-cfa-scroll"))
+    return out
 
 
 def banner(flash, area):
@@ -748,6 +801,23 @@ def register_callbacks(app):
         State("fiw-test", "data"))
     def refresh_list(_, flashes, link_km, window, test):
         return area_list(snapshot(link_km, window, test), flashes)
+
+    # On its own so the toggle never redraws the map; hidden runs no query.
+    @app.callback(
+        Output("fiw-cfa", "children"),
+        Output("fiw-cfa", "style"),
+        Input("fiw-interval", "n_intervals"),
+        Input("fiw-cfa-toggle", "value"),
+        State("fiw-test", "data"))
+    def refresh_pager(_, shown, test):
+        if "show" not in (shown or []):
+            return None, {"display": "none"}
+        if test:                        # never mix real jobs into a simulation
+            return [html.Div("CFA pager", className="wall-panel-title"),
+                    html.Div("Not part of the test run",
+                             className="muted fiw-card-meta")], {}
+        return pager_summary(pager_data.jobs(PAGER_HOURS),
+                             pager_data.heartbeat_summary()[1]), {}
 
     app.clientside_callback(
         HIGHLIGHT_JS,
