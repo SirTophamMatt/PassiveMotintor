@@ -1,0 +1,11 @@
+# Passive Monitor network log: run the report every morning, Melbourne time.
+[Unit]
+Description=netlog: daily network report
+
+[Timer]
+OnCalendar=*-*-* 07:05:00 Australia/Melbourne
+# Catch up after the server was off at 07:05.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

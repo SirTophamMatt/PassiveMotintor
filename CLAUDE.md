@@ -47,6 +47,8 @@ Chrome installed for the power scraper / EM-COP launch (chromedriver auto-manage
 - `app/pages/` — one file per page (overview, flood, power, importer_page, settings)
 - `assets/style.css` — light/dark theme
 - `tests/` — pytest suite + HTML fixtures (`tests/fixtures/`); not shipped in the Docker image
+- `ops/netlog/` — host-side network logging (connections + DNS, daily report); runs on the
+  VPS outside Docker, not shipped in the image
 
 ## Conventions
 - **Credentials** (EM-COP user/pass) live only in `config.json`, written via the Settings page.
@@ -1885,6 +1887,56 @@ Builds the SCC **State Operational Summary** PowerPoint from a form at `/intel/s
 - Tests: conftest's autouse `emcop_on` runs the power feature's own tests with it ON (so the
   feature stays correct for the day it returns); `tests/test_emcop_off.py` checks the OFF state.
 - `power_debug.html` (a Chrome error page from a failed EM-COP load) was untracked and gitignored.
+
+## Network logging — ops/netlog (built 2026-12-22)
+- **What came into and went out of the server**, recorded on the HOST (not in the app, not in the
+  image: `.dockerignore` has `ops/`). `sudo ops/netlog/install.sh` installs two systemd services,
+  a daily timer and logrotate; `sudo netlog` reports. User docs: DEPLOY.md "Network logging".
+- **Two logs, `/var/log/netlog/`** (root:adm, dir 2750 setgid, units `UMask=0027`, 30 days):
+  `connections.log` = `conntrack -E -e NEW,DESTROY -o timestamp -b 8M` (host netns, so it sees
+  every container's forwarded/NATed traffic too; `nf_conntrack_acct=1` set by the unit gives bytes
+  on DESTROY) and `dns.log` = `tcpdump -i any -n -l -tt "port 53"`, piped through `cat` because
+  Ubuntu's tcpdump AppArmor profile limits which files it may write. Both formats were captured
+  live (conntrack 1.4.8, tcpdump 4.99.4); the real lines are the test fixtures.
+- **Report `ops/netlog/netlog_report.py`** — stdlib only, Python ≥ 3.9 (checked with vermin; the
+  VPS runs the host's python3), copied to `/usr/local/lib/netlog/` (code run as root must not live
+  in a checkout others can write), wrapper `/usr/local/bin/netlog` (`python3 -I`).
+  - Direction: an address is ours if `hostname -I` lists it, it is not public, or outbound NAT
+    reveals it (a private source answered at a public address ≠ the source). A conntrack
+    "original" with a privileged source port to an unprivileged one is turned round — that is a
+    connection picked up mid-stream (logging started while it was open).
+  - Answered = TCP `ASSURED` (handshake done); else reply packets > 0. A connection never seen to
+    close but open > `LONG_OPEN_SECONDS` (300; an unanswered SYN is destroyed at 120 s) counts as
+    answered, so a live reverse shell is not filed as a port scan.
+  - Names come from pairing DNS queries with responses (client addr+port+id), up to 24 h before
+    the window (cached answers). A shared CDN address is labelled by the name that explains it;
+    every unexpected name LOOKED UP is listed separately for that reason. Reverse DNS is shown
+    for unnamed addresses as a hint only — never used to expect anything (the address owner
+    writes their own PTR). PTR lookups are counted, not flagged.
+  - Findings, most serious first: a stopped service; a silent log (> 60 min, or nothing in the
+    window after earlier lines — silence is a finding; logging that merely STARTED in the window
+    is a note); outbound not expected (no lookup / unexpected name); inbound answered on a port not
+    in the list; > `NETLOG_SENT_ALERT_MB` (100) sent to one EXPECTED destination (an allowed host
+    can still carry data out); unexpected names looked up. Never-answered inbound is summarised
+    as scanning.
+- **Expected list** = shipped `expected.conf` (replaced on install) + `/etc/netlog/expected.local.conf`
+  (never overwritten) + runtime entries: resolv.conf resolvers and, from the app's
+  `data/config.json`, ONLY `notify.webhook_url` + `smtp.host` (so chat services are not all
+  pre-allowed). Entries match a name and everything under it; a single label is refused. Kept
+  deliberately narrow: no `googleapis.com` / `amazonaws.com` / `cloudflare.com` (common ways out —
+  kaleido's MathJax is the exact `cdnjs.cloudflare.com`). **EM-COP hosts are absent** so any
+  connection there is a finding; a test pins it.
+- **Settings `/etc/netlog/netlog.conf`** (0600): read by the report itself (so CLI and timer agree)
+  and by install.sh with grep — never sourced: a Teams webhook URL contains `&`. Alerts:
+  `--webhook URL` / `--webhook-from-app` (`NETLOG_USE_APP_WEBHOOK=1`, follows the Settings page) /
+  `--no-webhook`; posted only when something needs a look unless `NETLOG_NOTIFY_ALWAYS=1`; same
+  payload shapes as `app/notify.py`.
+- Verified in the sandbox: real conntrack/tcpdump writing logs + real traffic → report and
+  `--show`; logrotate; `systemd-analyze verify`; install.sh run end to end with a stand-in
+  systemctl (install, each webhook option, refusals, uninstall). **Not yet run on the VPS.**
+- Not done: SNI capture (which name an HTTPS connection to a shared address was for), per-process
+  attribution (eBPF `tcpconnect` is the manual tool for that), Caddy access-log analysis, a page
+  in the dashboard. Tests: `tests/test_netlog.py`.
 
 ## Backlog (not started)
 Full flood+power PDF *sitrep* (beyond the Overview snapshot) · dedicated flood map PAGE (gauge

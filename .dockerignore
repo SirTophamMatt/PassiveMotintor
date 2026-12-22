@@ -39,3 +39,5 @@ power_debug.html
 tests/
 pytest.ini
 requirements-dev.txt
+# Host-side tooling (ops/netlog network logging): runs on the server, not in it.
+ops/

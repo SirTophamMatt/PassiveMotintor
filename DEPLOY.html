@@ -132,6 +132,51 @@ docker compose exec app python -m app.localities match BELGRAVE "GOLDEN POINT"</
   off-box periodically:</p>
 <pre><code>tar czf pm-backup-$(date +%F).tgz data/</code></pre>
 
+  <h2>Network logging: what goes in and out</h2>
+  <p><code>ops/netlog/</code> records every connection into and out of the server (the
+  host's and every container's) and every DNS lookup. Each morning it writes a report
+  that flags anything not on an expected list. It runs on the host, outside Docker.
+  From the live checkout:</p>
+<pre><code>sudo ops/netlog/install.sh --webhook-from-app</code></pre>
+  <p><code>--webhook-from-app</code> sends alerts to the dashboard's own webhook (Settings
+  &rarr; Notifications). Use <code>--webhook &lt;url&gt;</code> to send them somewhere
+  else, or leave both out to keep the reports on the server only. Then:</p>
+<pre><code>sudo netlog</code></pre>
+<pre><code>sudo netlog --show 45.9.20.1</code></pre>
+  <p>The first command reports on the last 24 hours (<code>--hours 2</code>,
+  <code>--since</code>/<code>--until</code> for other windows). The second lists every
+  lookup and connection for one address, or for any name containing the text you give.</p>
+  <ul>
+    <li><strong>What is recorded</strong>, in <code>/var/log/netlog/</code>:
+      <code>connections.log</code> (conntrack: time, both addresses and ports, bytes each
+      way) and <code>dns.log</code> (which name each address came from). Logs are kept
+      for 30 days, compressed. Content is not recorded: nearly everything is HTTPS anyway.</li>
+    <li><strong>Daily report</strong>: 07:05 Melbourne time, saved in
+      <code>/var/log/netlog/reports/</code>. It is posted to the webhook only when something
+      needs a look; set <code>NETLOG_NOTIFY_ALWAYS=1</code> in
+      <code>/etc/netlog/netlog.conf</code> to get it every day.</li>
+    <li><strong>What gets flagged</strong>: a destination that isn't on the expected list,
+      or that no DNS lookup explains (a bare address); an inbound port that answered but
+      isn't meant to be open; over 100&nbsp;MB sent to one destination, even an expected
+      one; names looked up that aren't on the list; a log that went silent for an hour,
+      or a logging service that stopped.</li>
+    <li><strong>The expected list</strong> is <code>ops/netlog/expected.conf</code>: the
+      data sources, Let's Encrypt, and Ubuntu / Docker / PyPI updates. EM-COP is left
+      out on purpose, because any connection to it is now a finding. The dashboard's
+      webhook and SMTP server are picked up from <code>data/config.json</code>. Put your
+      own additions (an off-site backup host, Hostinger's tools) in
+      <code>/etc/netlog/expected.local.conf</code>, which updates never overwrite.</li>
+    <li><strong>The first report</strong> will probably list a few unknowns. Check each
+      one with <code>sudo netlog --show &lt;it&gt;</code>, then add it to the local list
+      if it is legitimate.</li>
+    <li><strong>Updating</strong>: after <code>git pull</code>, re-run
+      <code>sudo ops/netlog/install.sh</code>. Your settings and list are kept. To remove
+      it: <code>sudo ops/netlog/install.sh --uninstall</code> (the logs are kept).</li>
+    <li><strong>Other logs</strong>: inbound web requests in detail (paths, user agents)
+      are in Caddy's log (<code>docker compose logs caddy</code>). SSH logins:
+      <code>sudo journalctl -u ssh | grep Accepted</code>.</li>
+  </ul>
+
   <h2>Updating</h2>
 <pre><code>git pull
 docker compose up -d --build</code></pre>

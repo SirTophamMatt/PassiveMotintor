@@ -1,0 +1,12 @@
+# Passive Monitor network log: one file a day, 30 days kept, older ones
+# compressed. copytruncate because the services hold the files open.
+/var/log/netlog/connections.log /var/log/netlog/dns.log {
+    daily
+    rotate 30
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su root adm
+}

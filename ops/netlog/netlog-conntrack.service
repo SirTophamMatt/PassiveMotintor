@@ -1,0 +1,25 @@
+# Passive Monitor network log: every connection into and out of this server,
+# the host's and every Docker container's, with bytes each way once it closes.
+# Installed by ops/netlog/install.sh. Read it with: sudo netlog
+[Unit]
+Description=netlog: record every connection (conntrack)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+# Logs readable by root and the adm group only.
+UMask=0027
+ExecStartPre=-/bin/sh -c 'modprobe nf_conntrack'
+# Byte counters per connection (off by default in the kernel).
+ExecStartPre=/bin/sh -c 'sysctl -q -w net.netfilter.nf_conntrack_acct=1'
+# -b: a big netlink buffer, so a burst of port scanning does not lose events.
+ExecStart=/bin/sh -c 'exec conntrack -E -e NEW,DESTROY -o timestamp -b 8388608 >> /var/log/netlog/connections.log'
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

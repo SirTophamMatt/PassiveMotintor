@@ -1,0 +1,21 @@
+# Passive Monitor network log: every DNS lookup, so the addresses in the
+# connection log can be named. Installed by ops/netlog/install.sh.
+[Unit]
+Description=netlog: record every DNS lookup (tcpdump)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+UMask=0027
+# Through `cat`, not a redirect: Ubuntu's AppArmor profile for tcpdump limits
+# which files it may write, and a pipe is not a file.
+ExecStart=/bin/sh -c 'tcpdump -i any -n -l -tt "port 53" | cat >> /var/log/netlog/dns.log'
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

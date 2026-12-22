@@ -82,6 +82,62 @@ Everything writable is on the mounted `./data` volume (`unified_monitor.db`,
 tar czf pm-backup-$(date +%F).tgz data/
 ```
 
+## Network logging: what goes in and out
+
+`ops/netlog/` records every connection into and out of the server (the host's
+and every container's) and every DNS lookup. Each morning it writes a report
+that flags anything not on an expected list. It runs on the host, outside
+Docker. From the live checkout:
+
+```bash
+sudo ops/netlog/install.sh --webhook-from-app
+```
+
+`--webhook-from-app` sends alerts to the dashboard's own webhook (Settings →
+Notifications). Use `--webhook <url>` to send them somewhere else, or leave both
+out to keep the reports on the server only. Then:
+
+```bash
+sudo netlog
+```
+
+```bash
+sudo netlog --show 45.9.20.1
+```
+
+The first command reports on the last 24 hours (`--hours 2`, `--since`/`--until`
+for other windows). The second lists every lookup and connection for one address,
+or for any name containing the text you give.
+
+- **What is recorded**, in `/var/log/netlog/`: `connections.log` (conntrack:
+  time, both addresses and ports, bytes each way) and `dns.log` (which name each
+  address came from). Logs are kept for 30 days, compressed. Content is not
+  recorded: nearly everything is HTTPS anyway.
+- **Daily report**: 07:05 Melbourne time, saved in `/var/log/netlog/reports/`.
+  It is posted to the webhook only when something needs a look; set
+  `NETLOG_NOTIFY_ALWAYS=1` in `/etc/netlog/netlog.conf` to get it every day.
+- **What gets flagged**:
+  - a destination that isn't on the expected list, or that no DNS lookup
+    explains (a bare address);
+  - an inbound port that answered but isn't meant to be open;
+  - over 100 MB sent to one destination, even an expected one;
+  - names looked up that aren't on the list;
+  - a log that went silent for an hour, or a logging service that stopped.
+- **The expected list** is `ops/netlog/expected.conf`: the data sources, Let's
+  Encrypt, and Ubuntu / Docker / PyPI updates. EM-COP is left out on purpose,
+  because any connection to it is now a finding. The dashboard's webhook and
+  SMTP server are picked up from `data/config.json`. Put your own additions (an
+  off-site backup host, Hostinger's tools) in `/etc/netlog/expected.local.conf`,
+  which updates never overwrite.
+- **The first report** will probably list a few unknowns. Check each one with
+  `sudo netlog --show <it>`, then add it to the local list if it is legitimate.
+- **Updating**: after `git pull`, re-run `sudo ops/netlog/install.sh`. Your
+  settings and list are kept. To remove it: `sudo ops/netlog/install.sh --uninstall`
+  (the logs are kept).
+- **Other logs**: inbound web requests in detail (paths, user agents) are in
+  Caddy's log (`docker compose logs caddy`). SSH logins:
+  `sudo journalctl -u ssh | grep Accepted`.
+
 ## Updating
 
 ```bash

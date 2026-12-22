@@ -1,0 +1,14 @@
+# Passive Monitor network log: the daily report. Saved under
+# /var/log/netlog/reports/ and, when something needs a look, posted to the
+# webhook set in /etc/netlog/netlog.conf. Installed by ops/netlog/install.sh.
+[Unit]
+Description=netlog: daily network report
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0027
+ExecStart=/usr/local/bin/netlog --hours 24 --write --notify
+Nice=10
+IOSchedulingClass=idle
