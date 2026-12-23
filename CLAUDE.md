@@ -1393,6 +1393,31 @@ what should I be watching* — and is useful **on its own, before anyone generat
   headline when there is no hazard — the test run's "flood Advice (not a fire)" headline exposed it.
 - Tests: `tests/test_fire_wall.py`.
 
+## Linked incidents + FY burnt area on the fire wall (built 2026-12-23)
+- **Admin -> "Linked incidents (fire wall)"** (`app/pages/admin_links.py`, one auth-checked callback):
+  an admin picks active FIRE incidents that are really one incident. Nothing is ever linked
+  automatically. Model `app/incident_links.py`, tables `incident_links` + `incident_link_members`
+  (`source_id` is the PK: an incident is in at most one link). Collected data is never touched, so
+  unlinking restores what the feed published. Links outlive the incidents (the FY figure needs them);
+  a link left with one member is deleted.
+- **On the wall** linked fires are one area at ANY distance (`build_areas(links=)`, key `link:<id>`,
+  name = the link's, else its largest fire) and one in the Fire incidents tile; the card says "1 fire
+  (3 linked incidents)". Every record keeps its own marker. **Only the fire wall**: `/fire`,
+  `/stats`, the status strip and the feed still count what VicEmergency published.
+- **Mode, per link:** `same` (default; one fire published several times) counts the LARGEST record,
+  and the others (`OperationArea.uncounted`) add no size, growth or takeover; `sum` (a complex) adds
+  them. A burn-area footprint near ANY record of a link is that fire's own.
+- **Burnt area tile:** hover / focus / tap shows `burnt_tip`, how the figure is made up plus the areas
+  counted now. If the rule in `fire_areas._area` changes, change that text too.
+- **FY to date** (Options "Show financial year to date", per browser, off by default; off runs no
+  query): `stats.fy_burnt` — fires STARTED since 1 July, open or closed, at last known size. Burn-area
+  footprints and the fires on them (within `BURN_FIRE_KM`) form a cluster counting the LARGER of the
+  two; links count once; planned burns are excluded and stated apart. So the live figure, which can
+  include newly published planned burns, may exceed it. Cached 10 min, reset by a link edit. The test
+  run never shows it. `burn_areas_started` now matches fires with precomputed points (a FY is every
+  burn x every fire).
+- Tests: `tests/test_incident_links.py`.
+
 ## Storm wall — /wall/storm (built 2026-10-11)
 - **The fire wall's layout, the weather side of the picture.** `app/pages/storm_wall.py` (public, a
   `wall.SCENARIOS` row, ids `stw-*`, reuses the `fiw-*` CSS + `fire_wall` helpers): map first, rotating

@@ -735,7 +735,7 @@ def burn_areas_started(start, end):
     import shapely
     from app.fire_areas import metric_ha, polygons_only, to_metric
     cols = ["burn_id", "name", "dated", "last_dated", "records", "ha", "kind",
-            "matched", "in_feed"]
+            "matched", "in_feed", "fire_ids"]
     look_back = start - timedelta(days=BURN_GROUP_GAP_DAYS)
     df = database.read_df(
         "SELECT source_id, location, headline, geometry, resolved, created, first_seen "
@@ -761,22 +761,23 @@ def burn_areas_started(start, end):
         last = max(pd.to_datetime(g[-1]["dated"]) for g in groups)
         fires = _fires_near(first - timedelta(days=BURN_FIRE_DAYS_BEFORE),
                             last + timedelta(days=BURN_FIRE_DAYS_AFTER))
+        # Placed and timed once: a financial year is every burn x every fire.
+        fires = fires.reset_index(drop=True)
+        fire_times = pd.to_datetime(fires["started"], format="ISO8601", errors="coerce")
+        fire_points = [to_metric({"type": "Point",
+                                  "coordinates": [float(lon), float(lat)]})
+                       for lon, lat in zip(fires["longitude"], fires["latitude"])]
     for g in groups:
         shapes = [m for m in (to_metric(polygons_only(r["geometry"])) for r in g) if m is not None]
         union = shapely.union_all(shapes) if shapes else None
-        kind, matched = BURN_PLANNED, "no fire incident on it"
+        kind, matched, near = BURN_PLANNED, "no fire incident on it", []
         if union is not None and not fires.empty:
             t0 = pd.to_datetime(g[0]["dated"]) - timedelta(days=BURN_FIRE_DAYS_BEFORE)
             t1 = pd.to_datetime(g[-1]["dated"]) + timedelta(days=BURN_FIRE_DAYS_AFTER)
-            near = []
-            for f in fires.to_dict("records"):
-                ft = pd.to_datetime(f["started"], errors="coerce")
-                if pd.isna(ft) or not (t0 <= ft <= t1):
-                    continue
-                pt = to_metric({"type": "Point",
-                                "coordinates": [float(f["longitude"]), float(f["latitude"])]})
-                if pt is not None and union.distance(pt) <= BURN_FIRE_KM * 1000:
-                    near.append(f)
+            near = [fires.iloc[i].to_dict()
+                    for i in fires.index[(fire_times >= t0) & (fire_times <= t1)]
+                    if fire_points[i] is not None
+                    and union.distance(fire_points[i]) <= BURN_FIRE_KM * 1000]
             if near:
                 f = near[0]
                 what = f"{_s(f['category2']) or _s(f['category1'])}, {_s(f['location'])} " \
@@ -790,6 +791,7 @@ def burn_areas_started(start, end):
             _s(g[-1].get("location")), "dated": g[0]["dated"], "last_dated": g[-1]["dated"],
             "records": len(g), "ha": metric_ha(union) if union is not None else 0.0,
             "kind": kind, "matched": matched,
+            "fire_ids": [str(f["source_id"]) for f in near],
             "in_feed": any(str(r.get("resolved")) in ("0", "0.0", "False") for r in g)})
     out = pd.DataFrame(rows, columns=cols)
     out.attrs["undated"] = undated
@@ -806,6 +808,99 @@ def burn_totals(df):
             "planned": len(p), "bushfire": len(b),
             "planned_ha": float(p["ha"].sum()), "bushfire_ha": float(b["ha"].sum()),
             "undated": df.attrs.get("undated", 0)}
+
+
+# --------------------------------------------------------------------------- #
+# Financial-year burnt area (fire wall option)
+# --------------------------------------------------------------------------- #
+FY_BURNT_CACHE_SECONDS = 600
+
+
+@dataclass
+class FyBurnt:
+    label: str                      # "FY 2026-27"
+    ha: float = 0.0
+    fires: int = 0                  # fires (or linked incidents) measured
+    planned_ha: float = 0.0         # planned burns, NOT in `ha`
+    since: datetime = None          # collection start, when later than 1 July
+
+
+def fy_burnt(now=None):
+    """Hectares burnt by fires that STARTED this financial year, open or closed.
+
+    One fire, one measure, as on the fire wall: a fire counts its mapped
+    polygon, else its last reported hectares. Burn-area footprints with a fire
+    on them are the same ground, so each cluster of footprints and the fires on
+    them counts whichever is larger, never both. Linked incidents
+    (`incident_links`) count once. Planned burns are kept apart."""
+    from app import incident_links
+    from app.fire_areas import area_ha, parse_ha, polygons_only
+    now = now or datetime.now()
+    period = fy_period(fy_start_year(now.date()), now)
+    df = database.read_df(
+        "SELECT source_id, category2, size, geometry FROM fire_incidents "
+        f"WHERE {_INCIDENT_SQL} "
+        "AND LOWER(TRIM(COALESCE(category1, ''))) = 'fire' "
+        f"AND (size IS NOT NULL OR geometry IS NOT NULL) AND {_STARTED} > ? "
+        f"AND {_STARTED} <= ?", [period.start.strftime(TS), now.strftime(TS)])
+    links = incident_links.by_incident()
+
+    # incident key -> hectares of each of its records
+    records = {}
+    for sid, category2, size, geometry in zip(
+            df["source_id"].astype(str), df["category2"], df["size"], df["geometry"]):
+        if _PLANNED_RE.search(_s(category2)):
+            continue
+        mp = polygons_only(geometry)
+        ha = area_ha(mp) if mp else parse_ha(_s(size))
+        if ha:
+            link = links.get(sid)
+            records.setdefault(link.key if link else sid, []).append(ha)
+    combine = {link.key: (max if link.mode == incident_links.SAME else sum)
+               for link in links.values()}
+    fire_ha = {k: combine.get(k, sum)(v) for k, v in records.items()}
+
+    burns = burn_areas_started(period.start, now)
+    bush = burns[burns["kind"] == BURN_BUSHFIRE] if not burns.empty else burns
+    # Clusters: [burn hectares, {incident keys}], merged when they share a fire.
+    clusters = []
+    for ha, ids in zip(bush["ha"], bush["fire_ids"]):
+        keys = {links[i].key if i in links else i for i in ids}
+        for c in [c for c in clusters if c[1] & keys]:
+            ha, keys = ha + c[0], keys | c[1]
+            clusters.remove(c)
+        clusters.append([ha, keys])
+    clustered = set().union(*(c[1] for c in clusters)) if clusters else set()
+    total = sum(v for k, v in fire_ha.items() if k not in clustered)
+    total += sum(max(ha, sum(fire_ha.get(k, 0.0) for k in keys)) for ha, keys in clusters)
+
+    began = coverage_start()
+    return FyBurnt(
+        period.label, float(total),
+        sum(1 for k in fire_ha if k not in clustered) + len(clusters),
+        burn_totals(burns)["planned_ha"],
+        began if began is not None and began > period.start else None)
+
+
+_fy_lock = threading.Lock()
+_fy_cache = None
+
+
+def fy_burnt_cached():
+    """`fy_burnt()` shared by every wall: it reads a year of fires, and a
+    year's total does not need to be fresher than this."""
+    global _fy_cache
+    with _fy_lock:
+        if _fy_cache is None or \
+                _time.monotonic() - _fy_cache[0] >= FY_BURNT_CACHE_SECONDS:
+            _fy_cache = (_time.monotonic(), fy_burnt())
+        return _fy_cache[1]
+
+
+def reset_fy_burnt_cache():
+    global _fy_cache
+    with _fy_lock:
+        _fy_cache = None
 
 
 def coverage_start():

@@ -2,7 +2,8 @@
 """Fire wall (/wall/fire): a map-first scenario wall for a fire event.
 
 The map is the page. Each fire incident is its own AREA OF OPERATION
-(`app.fire_areas`; incidents are never grouped), carrying the fire warnings,
+(`app.fire_areas`; incidents are grouped only where an admin has linked them,
+`app.incident_links`), carrying the fire warnings,
 burn areas and other incidents within a few km of it, and the map rotates its focus from one area to
 the next — optionally with a statewide view in the rotation — with the area's
 facts in a card over the map and every area listed beside it (click one to pin
@@ -29,7 +30,8 @@ from datetime import datetime, timedelta
 import plotly.graph_objects as go
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
 
-from app import auth, basemap, fire_areas, fire_demo, map_icons, shell, situation
+from app import (auth, basemap, fire_areas, fire_demo, map_icons, shell, situation,
+                 stats)
 from app.modules.pager import data as pager_data
 from app.pages import wall
 
@@ -157,11 +159,27 @@ def warning_counts(snap):
 
 
 def fire_count(snap):
+    """Active fire incidents, linked records counting as one."""
     df = snap.get("incidents")
     if df is None or df.empty:
         return 0
     from app.pages import fire as fire_page
-    return int((df.apply(fire_page._kind, axis=1) == "Fire").sum())
+    ids = df.loc[df.apply(fire_page._kind, axis=1) == "Fire", "source_id"].astype(str)
+    links = snap.get("links") or {}
+    return len({links[i].key if i in links else i for i in ids})
+
+
+def fy_burnt(show, test=False):
+    """The financial-year figure for the Burnt area tile: None when it is
+    switched off (or on the test run, which never shows real figures), False
+    when it could not be read."""
+    if "show" not in (show or []) or test:
+        return None
+    try:
+        return stats.fy_burnt_cached()
+    except Exception:
+        log.exception("Fire wall: financial-year burnt area unavailable")
+        return False
 
 
 # --------------------------------------------------------------------------- #
@@ -226,6 +244,12 @@ def layout(test=False):
             html.Div("Red = burnt now but not at the start of the window; blue "
                      "= no longer mapped as burnt. The latest change breathes.",
                      className="display-panel-note"),
+            html.Div("Burnt area", className="display-panel-label"),
+            dcc.Checklist(id="fiw-fy-toggle",
+                          options=[{"label": " Show financial year to date",
+                                    "value": "show"}],
+                          value=[], className="display-options",
+                          persistence=True, persistence_type="local"),
             html.Div("Side panel", className="display-panel-label"),
             dcc.Checklist(id="fiw-cfa-toggle",
                           options=[{"label": " Show CFA pager summary",
@@ -288,7 +312,49 @@ def _chip(key, label, value, tone):
     return situation.Chip(key, label, value, PATH, tone)
 
 
-def tiles(snap):
+BURNT_TIP_AREAS = 5
+
+
+def burnt_tip(snap, fy=None):
+    """The hover text of the Burnt area tile: how the figure is made up."""
+    def bullets(items):
+        return html.Ul([html.Li(i) for i in items])
+
+    sized = sorted((a for a in snap.get("areas") or [] if a.area_ha > 0),
+                   key=lambda a: -a.area_ha)
+    out = [html.Div("How burnt area is calculated", className="fiw-tip-title"),
+           html.Div("The hectares of every area of operation on this wall, added "
+                    "together. Each fire is measured once:"),
+           bullets([
+               "A fire with a mapped perimeter counts the area of that perimeter.",
+               "Otherwise it counts the size VicEmergency reports. A burn area "
+               "mapped on the same fire is the same ground, so it is not added.",
+               "A fire sized only in words (“Small”) counts its mapped burn area, "
+               "or nothing if it has none.",
+               "Burn areas with no fire on them count when they were published or "
+               "re-mapped in the last few hours, or lie close to a fire. This can "
+               "include planned burns.",
+               "Incidents linked by an admin count as one fire."])]
+    if sized:
+        rows = [f"{a.name}: {_ha(a.area_ha)}" for a in sized[:BURNT_TIP_AREAS]]
+        rest = sized[BURNT_TIP_AREAS:]
+        if rest:
+            rows.append(f"{len(rest)} more: {_ha(sum(a.area_ha for a in rest))}")
+        out += [html.Div("Counted now", className="fiw-tip-title"), bullets(rows)]
+    if fy:
+        since = (f" Collection began {fy.since.day} {fy.since:%b %Y}, so fires before "
+                 "that are missing." if fy.since else "")
+        out += [html.Div(f"{fy.label} to date", className="fiw-tip-title"),
+                html.Div(
+                    f"{_ha(fy.ha)} from {fy.fires:,} fire{'s' if fy.fires != 1 else ''} "
+                    "with a known size that started since 1 July, including fires now "
+                    "out, at their last known size. Where a fire has both a reported "
+                    "size and a mapped burn area, the larger one counts. Planned burns "
+                    f"are not included ({_ha(fy.planned_ha)} mapped).{since}")]
+    return html.Div(out, className="fiw-tip", role="tooltip")
+
+
+def tiles(snap, fy=None):
     ok = snap.get("ok")
     areas = snap.get("areas") or []
     counts = warning_counts(snap) if ok else {}
@@ -308,6 +374,15 @@ def tiles(snap):
     out = [wall.tile(c) for c in chips]
     out[2].title = out[3].title = out[4].title = (
         "Fire-related warnings only (bushfire, grass fire, planned burn …)")
+    if ok:
+        burnt_tile = out[5]
+        burnt_tile.className += " fiw-tile-tip"
+        burnt_tile.tabIndex = 0             # reachable by keyboard / tap
+        if fy is not None:
+            burnt_tile.children.append(html.Div(
+                f"{fy.label} to date: {_ha(fy.ha)}" if fy else "FY to date: —",
+                className="fiw-tile-fy"))
+        burnt_tile.children.append(burnt_tip(snap, fy))
     return out
 
 
@@ -370,7 +445,10 @@ def _level_badge(level):
 
 
 def _counts_line(area):
-    parts = [f"{len(area.fires)} fire{'s' if len(area.fires) != 1 else ''}"]
+    count = area.incident_count
+    parts = [f"{count} fire{'s' if count != 1 else ''}"]
+    if area.link is not None and len(area.fires) > 1:
+        parts[0] += f" ({len(area.fires)} linked incidents)"
     if area.warnings:
         parts.append(f"{len(area.warnings)} warning"
                      f"{'s' if len(area.warnings) != 1 else ''}")
@@ -705,10 +783,11 @@ def register_callbacks(app):
         Input("fiw-interval", "n_intervals"),
         Input("fiw-link-km", "value"),
         Input("fiw-window", "value"),
+        Input("fiw-fy-toggle", "value"),
         State("fiw-seen", "data"),
         State("fiw-flash", "data"),
         State("fiw-test", "data"))
-    def refresh(_, link_km, window, seen, flashes, test):
+    def refresh(_, link_km, window, show_fy, seen, flashes, test):
         snap = snapshot(link_km, window, test)
         now = time.time()
         if snap["ok"]:
@@ -718,7 +797,7 @@ def register_callbacks(app):
         flashes = update_flashes(flashes, fresh, now)
         text = (fire_demo.describe(snap) if snap.get("test")
                 else stale_banner(situation.current()))
-        return tiles(snap), text, text, seen, flashes
+        return tiles(snap, fy_burnt(show_fy, test)), text, text, seen, flashes
 
     @app.callback(
         Output("fiw-rotate", "interval"),

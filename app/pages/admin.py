@@ -19,6 +19,7 @@ from app.collector import manager
 from app.config import (EMCOP_DISABLED_MESSAGE, emcop_enabled, load_config,
                         save_config)
 from app.modules.storm.scraper import radar_ids as storm_radar_ids
+from app.pages import admin_links
 from app.watchdog import supervisor
 
 
@@ -77,6 +78,8 @@ def _panel():
                         style={"float": "right"}),
             html.Div(id="admin-logout-dummy"),
         ]),
+
+        admin_links.panel(),
 
         # --- Collection controls ------------------------------------------- #
         html.Div([
@@ -990,6 +993,8 @@ def register_callbacks(app):
         except Exception as e:
             return no_update, f"⚠ Export failed: {e}"
         return dcc.send_bytes(data, filename), f"✅ Exported {filename}."
+
+    admin_links.register_callbacks(app)
 
     # --- feedback ---------------------------------------------------------- #
     # The row buttons use pattern-matching ids because the list length is

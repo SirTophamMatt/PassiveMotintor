@@ -1164,6 +1164,19 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .fiw-tiles .wall-tile-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     font-size: clamp(12px, 0.95vw, 19px); }
 .fiw-tiles .wall-tile-value { font-size: clamp(26px, 2.9vw, 64px); }
+/* Burnt area tile: how the figure is made up, on hover / focus / tap. */
+.fiw-tile-tip { position: relative; cursor: help; }
+.fiw-tile-tip > .wall-tile-label::after { content: " ⓘ"; }
+.fiw-tile-fy { font-size: clamp(12px, 0.95vw, 19px); color: var(--muted); }
+.fiw-tip {
+    display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 60;
+    width: min(440px, 90vw); padding: 12px 16px; border-radius: 10px;
+    background: var(--bg-panel); color: var(--text); border: 1px solid var(--accent);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); font-size: 14px; line-height: 1.4;
+}
+.fiw-tile-tip:hover .fiw-tip, .fiw-tile-tip:focus .fiw-tip { display: block; }
+.fiw-tip ul { margin: 4px 0 8px; padding-left: 18px; }
+.fiw-tip-title { font-weight: 700; }
 .fiw-body {
     flex: 1; min-height: 0; display: grid; gap: 14px;
     grid-template-columns: minmax(0, 1fr) minmax(260px, 22%);
@@ -1404,13 +1417,13 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .stats-caveat { margin-top: 10px; font-size: 12px; }
 /* Dash 4 date picker / dropdown follow the theme on this page. */
 .stats-filters .dash-datepicker-input-wrapper,
-.stats-filters .dash-dropdown {
+:is(.stats-filters, .link-filters) .dash-dropdown {
     background: var(--bg) !important;
     color: var(--text) !important;
     border: 1px solid var(--border) !important;
     border-radius: 6px;
 }
-.stats-filters .dash-datepicker-input, .stats-filters .dash-dropdown-value { color: var(--text) !important; background: transparent !important; }
+.stats-filters .dash-datepicker-input, :is(.stats-filters, .link-filters) .dash-dropdown-value { color: var(--text) !important; background: transparent !important; }
 .stats-wide { flex: 2; min-width: 440px; }
 .stats-table { width: 100%; }
 @media (max-width: 600px) { .stats-wide { min-width: 0; } .stats-card-row { grid-template-columns: 1fr; } }
