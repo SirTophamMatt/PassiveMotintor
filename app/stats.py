@@ -735,7 +735,7 @@ def burn_areas_started(start, end):
     import shapely
     from app.fire_areas import metric_ha, polygons_only, to_metric
     cols = ["burn_id", "name", "dated", "last_dated", "records", "ha", "kind",
-            "matched", "in_feed", "fire_ids"]
+            "matched", "in_feed", "fire_ids", "source_ids", "shape"]
     look_back = start - timedelta(days=BURN_GROUP_GAP_DAYS)
     df = database.read_df(
         "SELECT source_id, location, headline, geometry, resolved, created, first_seen "
@@ -792,6 +792,7 @@ def burn_areas_started(start, end):
             "records": len(g), "ha": metric_ha(union) if union is not None else 0.0,
             "kind": kind, "matched": matched,
             "fire_ids": [str(f["source_id"]) for f in near],
+            "source_ids": [str(r["source_id"]) for r in g], "shape": union,
             "in_feed": any(str(r.get("resolved")) in ("0", "0.0", "False") for r in g)})
     out = pd.DataFrame(rows, columns=cols)
     out.attrs["undated"] = undated
@@ -831,10 +832,13 @@ def fy_burnt(now=None):
     One fire, one measure, as on the fire wall: a fire counts its mapped
     polygon, else its last reported hectares. Burn-area footprints with a fire
     on them are the same ground, so each cluster of footprints and the fires on
-    them counts whichever is larger, never both. Linked incidents
-    (`incident_links`) count once. Planned burns are kept apart."""
+    them counts whichever is larger, never both, and overlapping footprints
+    count their ground once. Records linked as the same fire (`incident_links`)
+    count once; fires linked as separate ones add up. A burn area linked to a
+    fire is that fire's, not a planned burn. Planned burns are kept apart."""
+    import shapely
     from app import incident_links
-    from app.fire_areas import area_ha, parse_ha, polygons_only
+    from app.fire_areas import area_ha, metric_ha, parse_ha, polygons_only
     now = now or datetime.now()
     period = fy_period(fy_start_year(now.date()), now)
     df = database.read_df(
@@ -845,8 +849,14 @@ def fy_burnt(now=None):
         f"AND {_STARTED} <= ?", [period.start.strftime(TS), now.strftime(TS)])
     links = incident_links.by_incident()
 
-    # incident key -> hectares of each of its records
-    records = {}
+    def key_of(sid):
+        """The fire a record measures: the link when its records are the same
+        fire, else the record itself."""
+        link = links.get(sid)
+        same = link is not None and link.mode == incident_links.SAME
+        return link.key if same else sid
+
+    fire_ha = {}
     for sid, category2, size, geometry in zip(
             df["source_id"].astype(str), df["category2"], df["size"], df["geometry"]):
         if _PLANNED_RE.search(_s(category2)):
@@ -854,32 +864,58 @@ def fy_burnt(now=None):
         mp = polygons_only(geometry)
         ha = area_ha(mp) if mp else parse_ha(_s(size))
         if ha:
-            link = links.get(sid)
-            records.setdefault(link.key if link else sid, []).append(ha)
-    combine = {link.key: (max if link.mode == incident_links.SAME else sum)
-               for link in links.values()}
-    fire_ha = {k: combine.get(k, sum)(v) for k, v in records.items()}
+            fire_ha[key_of(sid)] = max(ha, fire_ha.get(key_of(sid), 0.0))
 
     burns = burn_areas_started(period.start, now)
-    bush = burns[burns["kind"] == BURN_BUSHFIRE] if not burns.empty else burns
-    # Clusters: [burn hectares, {incident keys}], merged when they share a fire.
-    clusters = []
-    for ha, ids in zip(bush["ha"], bush["fire_ids"]):
-        keys = {links[i].key if i in links else i for i in ids}
+    # Clusters: [burnt ground, {fire keys}], merged when they share a fire.
+    clusters, planned_ha = [], 0.0
+    for b in burns.to_dict("records"):
+        keys = {key_of(i) for i in b["fire_ids"]} if b["kind"] == BURN_BUSHFIRE else set()
+        keys |= _linked_fire_keys(b, links, key_of)
+        if not keys:
+            planned_ha += b["ha"]
+            continue
+        shapes = [b["shape"]] if b["shape"] is not None else []
         for c in [c for c in clusters if c[1] & keys]:
-            ha, keys = ha + c[0], keys | c[1]
+            shapes, keys = shapes + c[0], keys | c[1]
             clusters.remove(c)
-        clusters.append([ha, keys])
+        clusters.append([shapes, keys])
+    clusters = [(metric_ha(shapely.union_all(shapes)), keys) for shapes, keys in clusters]
     clustered = set().union(*(c[1] for c in clusters)) if clusters else set()
     total = sum(v for k, v in fire_ha.items() if k not in clustered)
     total += sum(max(ha, sum(fire_ha.get(k, 0.0) for k in keys)) for ha, keys in clusters)
 
+    # Fires linked as separate ones are still one incident in the count.
+    incidents = {links[k].key if k in links else k
+                 for k in [k for k in fire_ha if k not in clustered]
+                 + [min(keys) for _, keys in clusters]}
     began = coverage_start()
     return FyBurnt(
-        period.label, float(total),
-        sum(1 for k in fire_ha if k not in clustered) + len(clusters),
-        burn_totals(burns)["planned_ha"],
+        period.label, float(total), len(incidents), float(planned_ha),
         began if began is not None and began > period.start else None)
+
+
+def _linked_fire_keys(burn, links, key_of):
+    """Keys of the fires an admin linked this burn to: the link itself when its
+    records are the same fire, else the link's fire nearest the burn."""
+    from app import incident_links
+    from app.fire_areas import to_metric
+    out = set()
+    for link in {links[i].key: links[i] for i in burn["source_ids"] if i in links}.values():
+        if link.mode == incident_links.SAME:
+            out.add(link.key)
+            continue
+        fires = [m["source_id"] for m in link.members if not m["burn"]]
+        df = database.read_df(
+            "SELECT source_id, latitude, longitude FROM fire_incidents WHERE source_id "
+            f"IN ({','.join('?' * len(fires))}) AND latitude IS NOT NULL", fires)
+        if df.empty or burn["shape"] is None:
+            out.update(key_of(i) for i in fires[:1])
+            continue
+        out.add(key_of(str(min(df.to_dict("records"), key=lambda r: burn["shape"].distance(
+            to_metric({"type": "Point", "coordinates": [r["longitude"], r["latitude"]]})
+        ))["source_id"])))
+    return out
 
 
 _fy_lock = threading.Lock()

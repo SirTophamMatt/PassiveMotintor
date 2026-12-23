@@ -1,5 +1,5 @@
 # Passive Monitor — Copyright (c) 2026 SirTophamMatt. All rights reserved.
-"""Admin panel: link fire incidents the fire wall should treat as one.
+"""Admin panel: link fire incidents and burn areas the fire wall should treat as one.
 
 Model in `app.incident_links`. One callback does everything (pick, link, edit,
 unlink) so an action and the lists it changes always arrive together; it
@@ -17,11 +17,12 @@ def panel():
         html.H4("Linked incidents (fire wall)"),
         html.Div("Link fire incidents that are really one incident. The fire wall "
                  "then shows them as one fire with one area of operation and one "
-                 "burnt area. Warnings and burn areas nearby join by "
-                 "themselves. Other pages still show what VicEmergency published.",
+                 "burnt area. Warnings and burn areas nearby join by themselves; "
+                 "link a burn area only when the wall misses it. A linked burn area "
+                 "is followed when it is re-mapped. Other pages still show what VicEmergency published.",
                  className="muted", style={"fontSize": "13px"}),
         dcc.Dropdown(id="admin-link-pick", multi=True, options=[],
-                     placeholder="Search active fire incidents…",
+                     placeholder="Search active fire incidents and burn areas…",
                      style={"marginTop": "10px"}),
         dcc.Dropdown(id="admin-link-target", options=[], value=NEW, clearable=False,
                      style={"marginTop": "8px"}),
@@ -35,7 +36,7 @@ def panel():
                                     for mode, text in incident_links.MODES.items()],
                            value=incident_links.SAME, style={"marginTop": "8px"}),
         ], id="admin-link-new"),
-        html.Button("Link incidents", id="admin-link-save",
+        html.Button("Link", id="admin-link-save",
                     className="btn btn-primary", style={"marginTop": "8px"}),
         html.Div(id="admin-link-status", className="muted",
                  style={"marginTop": "8px"}),
@@ -58,6 +59,11 @@ def _link_row(link):
     ]) for m in link.members]
     other = (incident_links.SUM if link.mode == incident_links.SAME
              else incident_links.SAME)
+    n = len(link.remaps)
+    if n:
+        members.append(html.Div(
+            f"Also covers {n} other mapping{'s' if n != 1 else ''} of the same burn "
+            "area", className="muted", style={"fontSize": "13px"}))
     return html.Div([
         html.Div(title(link), style={"fontWeight": "600"}),
         html.Div(incident_links.MODES[link.mode], className="muted",
@@ -76,7 +82,8 @@ def _link_row(link):
 
 
 def title(link):
-    return link.name or link.members[0]["label"].split(" · ")[0]
+    lead = next((m for m in link.members if not m["burn"]), link.members[0])
+    return link.name or lead["label"].split(" · ")[0]
 
 
 def _act(trigger, picked, target, name, mode):
@@ -84,17 +91,17 @@ def _act(trigger, picked, target, name, mode):
     if trigger == "admin-link-save":
         if target in (None, NEW):
             incident_links.save(picked, name, mode)
-            return f"✅ Linked {len(picked)} incidents."
+            return f"✅ Linked {len(picked)} records."
         incident_links.save(picked, link_id=int(target))
         return f"✅ Added {len(picked)} to the link."
     if trigger["type"] == "link-remove":
         incident_links.remove(trigger["id"])
-        return "Incident removed from its link."
+        return "Removed from the link."
     if trigger["type"] == "link-mode":
         incident_links.set_mode(int(trigger["id"]), trigger["to"])
         return "Changed how the sizes are combined."
     incident_links.unlink(int(trigger["id"]))
-    return "Incidents unlinked."
+    return "Unlinked."
 
 
 def register_callbacks(app):

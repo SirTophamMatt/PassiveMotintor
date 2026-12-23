@@ -1,5 +1,6 @@
 # Passive Monitor — Copyright (c) 2026 SirTophamMatt. All rights reserved.
-"""Incident links: fire incidents an admin has said are ONE incident.
+"""Incident links: fire incidents (and burn areas) an admin has said are ONE
+incident.
 
 The feed often publishes one fire as several records (a CFA job, a DEECA fire,
 a repeat Triple Zero event), and nothing in it says so. The fire wall never
@@ -11,6 +12,11 @@ ids; the fire wall then shows them as one incident with one area of operation.
 
 * SAME — the records describe the same fire: count the largest one only.
 * SUM  — separate fires run as one incident (a complex): add them.
+
+A linked burn area is that fire's own ground at any distance. DEECA re-issues a
+burn area under a NEW id each time it re-maps it, so a link also covers every
+burn area of the same name that overlaps a linked one (`_follow_remaps`). That
+is worked out when links are read; only what the admin picked is stored.
 
 UI-free. Nothing here touches the collected incidents: unlinking restores
 exactly what the feed published. Links are kept after the incidents close, so
@@ -46,7 +52,8 @@ class Link:
     name: str = ""                 # "" = named after its largest fire
     mode: str = SAME
     created_at: str = None
-    members: list = field(default_factory=list)   # [{source_id, label, active}]
+    members: list = field(default_factory=list)   # [{source_id, label, active, burn}]
+    remaps: list = field(default_factory=list)    # ids of followed burn areas
 
     @property
     def key(self):
@@ -61,8 +68,24 @@ def _name(value):
     return " ".join(_text(value).split())[:NAME_MAX]
 
 
+def _is_burn(row):
+    return _text(row.get("feed_type")).strip().lower() == "burn-area"
+
+
+def _burn_name(row):
+    return " ".join((_text(row.get("headline"))
+                     or _text(row.get("location"))).lower().split())
+
+
 def label_for(row):
     """'Walwa - Murray River Rd · Bushfire · DEECA · 197.97 Ha.' for a feed row."""
+    if _is_burn(row):
+        from app.fire_areas import area_ha, polygons_only
+        dated = _text(row.get("created")) or _text(row.get("first_seen"))
+        return " · ".join([
+            _text(row.get("headline")) or _text(row.get("location")) or "Unnamed",
+            "Burn area", f"{area_ha(polygons_only(row.get('geometry'))):,.0f} ha",
+            f"dated {dated[:10]}"])
     started = _text(row.get("created")) or _text(row.get("first_seen"))
     bits = [_text(row.get("location")) or _text(row.get("headline")) or "Unknown location",
             _text(row.get("category2")) or _text(row.get("category1")),
@@ -78,7 +101,7 @@ def links():
     """Every link, newest first, with its members' labels and live state."""
     df = database.read_df(
         "SELECT l.id, l.name, l.mode, l.created_at, m.source_id, m.label, "
-        "f.resolved FROM incident_links l "
+        "f.resolved, f.feed_type FROM incident_links l "
         "JOIN incident_link_members m ON m.link_id = l.id "
         "LEFT JOIN fire_incidents f ON f.source_id = m.source_id "
         "ORDER BY l.id DESC, m.added_at, m.source_id")
@@ -89,24 +112,77 @@ def links():
             r["mode"] if r["mode"] in MODES else SAME, _text(r["created_at"])))
         link.members.append({"source_id": str(r["source_id"]),
                              "label": _text(r["label"]) or str(r["source_id"]),
-                             "active": r["resolved"] == 0})
-    return list(out.values())
+                             "active": r["resolved"] == 0, "burn": _is_burn(r)})
+    links_ = list(out.values())
+    try:
+        _follow_remaps(links_)
+    except Exception:                   # the links themselves still stand
+        log.exception("Incident links: following re-mapped burn areas failed")
+    return links_
+
+
+def _follow_remaps(links_):
+    """Fill `Link.remaps`: burn areas with the same name as a linked one whose
+    ground overlaps it, or overlaps one already followed (a fire's perimeter
+    can move well away from its first shape)."""
+    if not any(m["burn"] for link in links_ for m in link.members):
+        return
+    from app.fire_areas import polygons_only, to_metric
+    taken = {m["source_id"] for link in links_ for m in link.members}
+    names = database.read_df("SELECT source_id, headline, location FROM fire_incidents "
+                             "WHERE feed_type = 'burn-area' AND geometry IS NOT NULL")
+    by_name, name_of = {}, {}
+    for r in names.to_dict("records"):
+        sid, name = str(r["source_id"]), _burn_name(r)
+        name_of[sid] = name
+        by_name.setdefault(name, []).append(sid)
+    for link in links_:
+        burns = [m["source_id"] for m in link.members if m["burn"]]
+        ids = sorted({sid for b in burns if name_of.get(b)
+                      for sid in by_name[name_of[b]]})
+        if len(ids) < 2:
+            continue
+        shapes = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            df = database.read_df(
+                "SELECT source_id, geometry FROM fire_incidents WHERE source_id IN "
+                f"({','.join('?' * len(chunk))})", chunk)
+            for sid, geometry in zip(df["source_id"].astype(str), df["geometry"]):
+                shape = to_metric(polygons_only(geometry))
+                if shape is not None:
+                    shapes[sid] = shape
+        reached = [b for b in burns if b in shapes]
+        waiting = [s for s in shapes if s not in taken]
+        while reached and waiting:
+            at = reached.pop()
+            hits = [s for s in waiting if name_of[s] == name_of[at]
+                    and shapes[s].intersection(shapes[at]).area > 0]
+            link.remaps += hits
+            taken.update(hits)
+            reached += hits
+            waiting = [s for s in waiting if s not in taken]
 
 
 def by_incident():
-    """{source_id: Link} for every linked incident."""
-    return {m["source_id"]: link for link in links() for m in link.members}
+    """{source_id: Link} for every linked incident and burn area, re-mapped
+    versions included."""
+    return {sid: link for link in links()
+            for sid in [m["source_id"] for m in link.members] + link.remaps}
 
 
 def linkable():
-    """[(source_id, label)] of active fire incidents not in a link yet."""
-    df = fire_data.active_incidents()
-    if df.empty:
-        return []
+    """[(source_id, label)] of what is in the feed now and not in a link yet:
+    fire incidents, then burn areas."""
+    rows = [r for r in fire_data.active_incidents().to_dict("records")
+            if fire_data.is_fire(r)]
+    rows += database.read_df(
+        "SELECT * FROM fire_incidents WHERE feed_type = 'burn-area' "
+        "AND resolved = 0 AND geometry IS NOT NULL").to_dict("records")
     taken = by_incident()
-    rows = [(str(r["source_id"]), label_for(r)) for r in df.to_dict("records")
-            if fire_data.is_fire(r) and str(r["source_id"]) not in taken]
-    return sorted(rows, key=lambda x: x[1].lower())
+    rows = sorted((_is_burn(r), label_for(r).lower(), str(r["source_id"]), label_for(r))
+                  for r in rows if str(r["source_id"]) not in taken)
+    return [(sid, label) for _, _, sid, label in rows]
 
 
 # --------------------------------------------------------------------------- #
@@ -120,14 +196,14 @@ def _changed():
     stats.reset_fy_burnt_cache()
 
 
-def _fire_rows(ids):
+def _rows(ids):
     marks = ",".join("?" * len(ids))
     df = database.read_df(
         f"SELECT * FROM fire_incidents WHERE source_id IN ({marks})", ids)
     rows = {str(r["source_id"]): r for r in df.to_dict("records")}
     for i in ids:
-        if i not in rows or not fire_data.is_fire(rows[i]):
-            raise LinkError("Only fire incidents can be linked.")
+        if i not in rows or not (fire_data.is_fire(rows[i]) or _is_burn(rows[i])):
+            raise LinkError("Only fire incidents and burn areas can be linked.")
     return rows
 
 
@@ -135,10 +211,16 @@ def save(ids, name="", mode=SAME, link_id=None):
     """Make a new link, or add `ids` to an existing one. Returns the link id."""
     ids = list(dict.fromkeys(str(i) for i in (ids or []) if i))
     if link_id is None and len(ids) < 2:
-        raise LinkError("Choose at least two incidents to link.")
+        raise LinkError("Choose at least two to link.")
     if not ids:
-        raise LinkError("Choose at least one incident to add.")
-    rows = _fire_rows(ids)
+        raise LinkError("Choose at least one to add.")
+    rows = _rows(ids)
+    if link_id is None and all(_is_burn(r) for r in rows.values()):
+        raise LinkError("Choose at least one fire incident: burn areas are linked "
+                        "to a fire.")
+    followed = {sid for link in links() for sid in link.remaps}
+    if followed & set(ids):
+        raise LinkError("One of those burn areas already follows another link.")
     now = datetime.now().strftime(_TS)
     conn = database.get_connection()
     try:
@@ -146,7 +228,7 @@ def save(ids, name="", mode=SAME, link_id=None):
             marks = ",".join("?" * len(ids))
             if conn.execute("SELECT 1 FROM incident_link_members "
                             f"WHERE source_id IN ({marks})", ids).fetchone():
-                raise LinkError("One of those incidents is already linked — "
+                raise LinkError("One of those is already linked — "
                                 "remove it from that link first.")
             if link_id is None:
                 link_id = conn.execute(
@@ -161,7 +243,7 @@ def save(ids, name="", mode=SAME, link_id=None):
                 "(source_id, link_id, label, added_at) VALUES (?, ?, ?, ?)",
                 [(i, link_id, label_for(rows[i]), now) for i in ids])
     except sqlite3.IntegrityError:          # linked by someone else just now
-        raise LinkError("One of those incidents is already linked.") from None
+        raise LinkError("One of those is already linked.") from None
     finally:
         conn.close()
     _changed()
@@ -177,8 +259,8 @@ def set_mode(link_id, mode):
 
 
 def remove(source_id):
-    """Take one incident out of its link. A link left with a single incident
-    links nothing, so it goes too."""
+    """Take one member out of its link. A link left with a single member, or
+    with no fire, links nothing, so it goes too."""
     conn = database.get_connection()
     try:
         with conn:
@@ -188,9 +270,11 @@ def remove(source_id):
                 return
             conn.execute("DELETE FROM incident_link_members WHERE source_id = ?",
                          [str(source_id)])
-            left = conn.execute("SELECT COUNT(*) FROM incident_link_members "
-                                "WHERE link_id = ?", row).fetchone()[0]
-            if left < 2:
+            left, burns = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(f.feed_type = 'burn-area'), 0) "
+                "FROM incident_link_members m LEFT JOIN fire_incidents f "
+                "ON f.source_id = m.source_id WHERE m.link_id = ?", row).fetchone()
+            if left < 2 or left == burns:
                 _delete(conn, row[0])
     finally:
         conn.close()

@@ -570,6 +570,7 @@ class Member:
     fire_related: bool = False
     geom: object = None       # metric shapely geometry (polygon or point)
     new_at: datetime = None   # burn areas: first published inside the window
+    linked: bool = False      # burn areas: an admin linked it to its fire
 
 
 @dataclass
@@ -659,7 +660,7 @@ def _member(row, kind, role, fire_related):
 
 
 def members_from(incidents, burn_areas=None, changes=None, now=None,
-                 window_hours=DEFAULT_WINDOW_HOURS):
+                 window_hours=DEFAULT_WINDOW_HOURS, links=None):
     """Classify active VicEmergency rows (+ current burn-area features) into
     linkable members. Rows without any location are dropped — they cannot be
     placed in an area."""
@@ -679,6 +680,8 @@ def members_from(incidents, burn_areas=None, changes=None, now=None,
         now = now or datetime.now()
         recent = now - timedelta(days=BURN_AREA_RECENT_DAYS)
         changed_since = now - timedelta(hours=window_hours)
+        links = links or {}
+        going = {links[m.id].key for m in out if m.role == "fire" and m.id in links}
         for row in burn_areas.to_dict("records"):
             dated = max([d for d in (_dt(row.get("updated")), _dt(row.get("created")))
                          if d is not None], default=None)
@@ -690,12 +693,16 @@ def members_from(incidents, burn_areas=None, changes=None, now=None,
             seen = _dt(row.get("first_seen"))
             fresh = seen is not None and seen >= changed_since \
                 and (dated is None or dated >= recent)
-            if not (moving or fresh) and (dated is None or dated < recent):
+            # Linked to a fire that is still going: its ground, however old.
+            link = links.get(str(row.get("source_id")))
+            linked = link is not None and link.key in going
+            if not (moving or fresh or linked) and (dated is None or dated < recent):
                 continue                       # a historical footprint
             # A burn area whose shape is moving, or that has just been
             # published, seeds an area on its own; a recent but static one
             # only joins an area a fire already made.
             m = _member(row, "Burn area", "burn", moving or fresh)
+            m.linked = linked
             if fresh:
                 m.new_at = seen
             out.append(m)
@@ -758,7 +765,8 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None,
     Incidents are never grouped — two fires a few km apart are two areas, so
     each gets its own turn on the map and its own card. The one exception is
     fires an admin has linked (`links`: {source_id: Link}), which are one
-    incident and so one area, at any distance. Within `link_km` of a fire:
+    incident and so one area, at any distance; a burn area in the link goes with
+    them. Within `link_km` of a fire:
 
     * a fire warning joins EVERY fire it is that close to (a warning polygon
       over two fires is part of both pictures);
@@ -807,8 +815,12 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None,
     fire_tree = STRtree(fire_geoms) if fires else None
 
     sized = [i for i, f in enumerate(fires) if _reported_ha(f, sizes)]
-    footprints = set()
+    footprints = set()                  # burn areas placed with their own fire
     for m in members:
+        if m.linked:
+            groups[index[links[m.id].key]].append(m)
+            footprints.add(id(m))
+            continue
         if m.role != "burn" or not sized:
             continue
         i = min(sized, key=lambda i: m.geom.distance(fire_geoms[i]))
@@ -891,10 +903,17 @@ def _area(members, changes, sizes=None, link=None):
         ha = _reported_ha(m, sizes)
         if ha:
             measured[m.id] = ha
-    footprints = {b.id for b in members if b.role == "burn" and any(
-        _is_footprint_of(b, f) for f in fires
-        # Linked fires are one fire: a perimeter on any of its records is its.
-        if f.id in measured or (link is not None and measured))}
+    def is_footprint(burn):
+        """Ground already counted in a fire's reported size."""
+        if link is None:
+            return any(f.id in measured and _is_footprint_of(burn, f) for f in fires)
+        near = [f for f in fires if burn.linked or _is_footprint_of(burn, f)]
+        if not near or link.mode == incident_links.SAME:
+            return bool(near and measured)      # one fire: any record's size
+        # Separate fires: it is the ground of the nearest one only, so it still
+        # measures a fire that has no reported size of its own.
+        return min(near, key=lambda f: burn.geom.distance(f.geom)).id in measured
+    footprints = {b.id for b in members if b.role == "burn" and is_footprint(b)}
     if link is not None and link.mode == incident_links.SAME:
         # One fire in several records: its size is the largest of them — the
         # biggest reported figure, or what is mapped if that is bigger.
@@ -1018,10 +1037,10 @@ def assemble(snap, incidents, burn, changes, sizes=None, links=None):
     """Fill a snapshot from rows + their area changes. Shared by the live
     snapshot and the simulated test run (`app.fire_demo`), so the test
     exercises exactly the linking the wall uses."""
-    members = members_from(incidents, burn, changes, snap["at"],
-                           snap["window_hours"])
     sizes = sizes or {}
     links = links or {}
+    members = members_from(incidents, burn, changes, snap["at"],
+                           snap["window_hours"], links)
     snap.update(incidents=incidents, burn=burn, changes=changes, sizes=sizes,
                 links=links, areas=build_areas(members, changes, snap["link_km"],
                                                sizes, links))
