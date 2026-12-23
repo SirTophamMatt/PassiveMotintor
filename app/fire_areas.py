@@ -13,7 +13,8 @@ Two jobs:
   perimeter re-mapped smaller). Both over the selected window, plus the latest
   single step, which is what the wall makes breathe.
 * **Areas of operation.** `build_areas()` makes one area per fire incident
-  (incidents are never grouped), attaching the fire warnings, burn areas and
+  (incidents are never grouped, except where an admin has LINKED them as one
+  incident: `app.incident_links`), attaching the fire warnings, burn areas and
   other incidents / warnings within `link_km` of it. The wall focuses its map on one area at a time.
 
 Polygon maths uses shapely in a local metric projection (equirectangular about
@@ -37,7 +38,7 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from app import database
+from app import database, incident_links
 from app.modules.fire.data import FIRE_BAN_SQL as _FIRE_BAN_SQL
 
 log = logging.getLogger(__name__)
@@ -584,6 +585,9 @@ class OperationArea:
     # Fires whose growth is only known from their REPORTED size:
     # [(member, SizeChange)], shown as "10 → 27 ha reported".
     reported: list = field(default_factory=list)
+    link: object = None       # incident_links.Link when an admin linked its fires
+    # Linked records whose size is NOT counted (the same fire reported again).
+    uncounted: set = field(default_factory=set)
     center: dict = None
     zoom: float = 9.0
     outline: dict = None      # lon/lat GeoJSON of the area's hull
@@ -594,6 +598,11 @@ class OperationArea:
     @property
     def fires(self):
         return self.of_role("fire")
+
+    @property
+    def incident_count(self):
+        """Linked fires are one incident however many records they came in."""
+        return 1 if self.link is not None else len(self.fires)
 
     @property
     def warnings(self):
@@ -742,12 +751,14 @@ def _is_footprint_of(burn, fire):
     return burn.geom.distance(fire.geom) <= FOOTPRINT_KM * 1000.0
 
 
-def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
+def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None,
+                links=None):
     """Build the areas of operation: ONE PER FIRE INCIDENT.
 
     Incidents are never grouped — two fires a few km apart are two areas, so
-    each gets its own turn on the map and its own card. Within `link_km` of a
-    fire:
+    each gets its own turn on the map and its own card. The one exception is
+    fires an admin has linked (`links`: {source_id: Link}), which are one
+    incident and so one area, at any distance. Within `link_km` of a fire:
 
     * a fire warning joins EVERY fire it is that close to (a warning polygon
       over two fires is part of both pictures);
@@ -773,8 +784,25 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
         return sorted((int(i) for i in hits),
                       key=lambda i: m.geom.distance(geoms[i]))
 
+    def to_core(m, group):
+        # Fires come first in their group; one without any is led by [0].
+        core = [x for x in group if x.role == "fire"] or group[:1]
+        return min(m.geom.distance(x.geom) for x in core)
+
     fires = [m for m in members if m.role == "fire"]
-    groups = [[f] for f in fires]
+    links = links or {}
+    groups, group_link, fire_group, index = [], [], [], {}
+    for f in fires:                     # fire_group[i] = the group of fires[i]
+        link = links.get(f.id)
+        slot = index.get(link.key) if link else None
+        if slot is None:
+            slot = len(groups)
+            groups.append([])
+            group_link.append(link)
+            if link:
+                index[link.key] = slot
+        groups[slot].append(f)
+        fire_group.append(slot)
     fire_geoms = [f.geom for f in fires]
     fire_tree = STRtree(fire_geoms) if fires else None
 
@@ -785,7 +813,7 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
             continue
         i = min(sized, key=lambda i: m.geom.distance(fire_geoms[i]))
         if _is_footprint_of(m, fires[i]):
-            groups[i].append(m)
+            groups[fire_group[i]].append(m)
             footprints.add(id(m))
 
     orphans = []
@@ -796,10 +824,10 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
         if not hits:
             orphans.append(m)
         elif m.role == "warning":
-            for i in hits:
-                groups[i].append(m)
+            for slot in dict.fromkeys(fire_group[i] for i in hits):
+                groups[slot].append(m)
         else:
-            groups[hits[0]].append(m)
+            groups[fire_group[hits[0]]].append(m)
 
     # Anchors for context: every fire-related member, by its group (a shared
     # warning anchors each of its groups).
@@ -817,6 +845,7 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
             if root not in index:
                 index[root] = len(groups)
                 groups.append([])
+                group_link.append(None)
             groups[index[root]].append(m)
             anchors.append((m.geom, index[root]))
     if not groups:
@@ -833,21 +862,22 @@ def build_areas(members, changes=None, link_km=DEFAULT_LINK_KM, sizes=None):
         # Nearest anchor; between areas sharing it, the nearest fire.
         best = min((int(i) for i in hits), key=lambda i: (
             m.geom.distance(anchor_geoms[i]),
-            m.geom.distance(groups[anchors[i][1]][0].geom)))
+            to_core(m, groups[anchors[i][1]])))
         groups[anchors[best][1]].append(m)
 
     sizes = sizes or {}
-    return sorted((_area(g, changes, sizes) for g in groups),
+    return sorted((_area(g, changes, sizes, link)
+                   for g, link in zip(groups, group_link)),
                   key=lambda a: (a.level_rank, -a.grown_ha, -a.area_ha,
                                  a.name.lower()))
 
 
-def _area(members, changes, sizes=None):
+def _area(members, changes, sizes=None, link=None):
     sizes = sizes or {}
     fires = [m for m in members if m.role == "fire"]
     burns = [m for m in members if m.role in ("fire", "burn")]
-    key = min(m.id for m in (fires or members))
-    area = OperationArea(key=key, name="", members=members)
+    key = link.key if link else min(m.id for m in (fires or members))
+    area = OperationArea(key=key, name="", members=members, link=link)
     ranked = sorted((m for m in members if m.role == "warning"),
                     key=lambda m: WARNING_RANK.get(m.level, 9))
     area.level = ranked[0].level if ranked else None
@@ -862,8 +892,24 @@ def _area(members, changes, sizes=None):
         if ha:
             measured[m.id] = ha
     footprints = {b.id for b in members if b.role == "burn" and any(
-        f.id in measured and _is_footprint_of(b, f) for f in fires)}
-    polys = [m.geom for m in burns if _is_mapped(m) and m.id not in footprints]
+        _is_footprint_of(b, f) for f in fires
+        # Linked fires are one fire: a perimeter on any of its records is its.
+        if f.id in measured or (link is not None and measured))}
+    if link is not None and link.mode == incident_links.SAME:
+        # One fire in several records: its size is the largest of them — the
+        # biggest reported figure, or what is mapped if that is bigger.
+        lead = max(measured, key=measured.get) if measured else None
+        mapped = [m for m in fires if _is_mapped(m)]
+        mapped_ha = metric_ha(shapely.union_all([m.geom for m in mapped])) \
+            if mapped else 0.0
+        if lead is not None and measured[lead] >= mapped_ha:
+            area.uncounted = {m.id for m in fires if m.id != lead}
+        else:
+            area.uncounted = {m.id for m in fires if not _is_mapped(m)} \
+                if mapped else set()
+        measured = {k: v for k, v in measured.items() if k not in area.uncounted}
+    polys = [m.geom for m in burns if _is_mapped(m) and m.id not in footprints
+             and m.id not in area.uncounted]
     area.area_ha = sum(measured.values())
     if polys:
         area.area_ha += metric_ha(shapely.union_all(polys))
@@ -873,7 +919,7 @@ def _area(members, changes, sizes=None):
     size_moved = False
     for m in fires:
         sc = sizes.get(m.id)
-        if sc is None or _is_mapped(m):
+        if sc is None or _is_mapped(m) or m.id in area.uncounted:
             continue
         area.grown_ha += sc.grown_ha
         area.reduced_ha += sc.reduced_ha
@@ -885,7 +931,7 @@ def _area(members, changes, sizes=None):
             area.step_at = sc.step_at
     for m in burns:
         ch = changes.get(m.id)
-        if ch is None:
+        if ch is None or m.id in area.uncounted:
             continue
         if not (size_moved and m.id in footprints):
             area.grown_ha += ch.grown_ha
@@ -903,7 +949,9 @@ def _area(members, changes, sizes=None):
     lead = (max(fires, key=size) if fires else (ranked or members)[0])
     others = len(fires) - 1 if fires else 0
     area.name = lead.location + (f" +{others} fire{'s' if others != 1 else ''}"
-                                 if others > 0 else "")
+                                 if others > 0 and link is None else "")
+    if link is not None and link.name:
+        area.name = link.name
 
     hull = shapely.union_all([m.geom for m in members]).convex_hull.buffer(1000)
     area.outline = to_geojson(hull)
@@ -933,7 +981,7 @@ def compute(now=None, link_km=DEFAULT_LINK_KM, window_hours=DEFAULT_WINDOW_HOURS
     from app.modules.fire import data as fire_data
     now = now or datetime.now()
     snap = {"at": now, "ok": True, "error": None, "areas": [], "changes": {},
-            "sizes": {}, "incidents": pd.DataFrame(), "burn": pd.DataFrame(),
+            "sizes": {}, "links": {}, "incidents": pd.DataFrame(), "burn": pd.DataFrame(),
             "link_km": link_km, "window_hours": window_hours}
     if not HAVE_SHAPELY:
         snap.update(ok=False, error="shapely is not installed")
@@ -949,22 +997,34 @@ def compute(now=None, link_km=DEFAULT_LINK_KM, window_hours=DEFAULT_WINDOW_HOURS
         ids = fire_ids + (burn["source_id"].tolist() if not burn.empty else [])
         changes = area_changes(ids, now, window_hours)
         sizes = size_changes(fire_ids, now, window_hours)
-        assemble(snap, incidents, burn, changes, sizes)
+        assemble(snap, incidents, burn, changes, sizes, _links())
     except Exception as e:
         log.exception("Fire wall: areas of operation unavailable")
         snap.update(ok=False, error=str(e))
     return snap
 
 
-def assemble(snap, incidents, burn, changes, sizes=None):
+def _links():
+    """The admin's incident links; without them the wall still works, with
+    every incident on its own."""
+    try:
+        return incident_links.by_incident()
+    except Exception:
+        log.exception("Fire areas: incident links unavailable")
+        return {}
+
+
+def assemble(snap, incidents, burn, changes, sizes=None, links=None):
     """Fill a snapshot from rows + their area changes. Shared by the live
     snapshot and the simulated test run (`app.fire_demo`), so the test
     exercises exactly the linking the wall uses."""
     members = members_from(incidents, burn, changes, snap["at"],
                            snap["window_hours"])
     sizes = sizes or {}
+    links = links or {}
     snap.update(incidents=incidents, burn=burn, changes=changes, sizes=sizes,
-                areas=build_areas(members, changes, snap["link_km"], sizes))
+                links=links, areas=build_areas(members, changes, snap["link_km"],
+                                               sizes, links))
     return snap
 
 
@@ -1008,6 +1068,8 @@ def events(snap):
             if m.id in done:               # a warning shared by two areas
                 continue
             done.add(m.id)
+            if m.id in area.uncounted:     # a repeat record of a linked fire
+                continue
             ch = snap["changes"].get(m.id)
             if m.role in ("fire", "burn") and ch and ch.step_at \
                     and ch.step_grown_ha >= MIN_CHANGE_HA:

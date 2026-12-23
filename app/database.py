@@ -333,6 +333,21 @@ CREATE TABLE IF NOT EXISTS opsum_versions (
 );
 CREATE INDEX IF NOT EXISTS idx_opsum_versions_date ON opsum_versions (summary_date);
 
+-- Fire incidents an admin has linked as ONE incident (app/incident_links.py).
+-- An incident is in at most one link; `label` is what it was called when linked.
+CREATE TABLE IF NOT EXISTS incident_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT,
+    mode TEXT NOT NULL DEFAULT 'same',      -- same / sum: how hectares combine
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS incident_link_members (
+    source_id TEXT PRIMARY KEY,             -- fire_incidents.source_id
+    link_id INTEGER NOT NULL,
+    label TEXT,
+    added_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS power_timeseries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
