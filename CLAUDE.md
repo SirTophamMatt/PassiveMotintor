@@ -1395,24 +1395,31 @@ what should I be watching* — and is useful **on its own, before anyone generat
 
 ## Linked incidents + FY burnt area on the fire wall (built 2026-12-23)
 - **Admin -> "Linked incidents (fire wall)"** (`app/pages/admin_links.py`, one auth-checked callback):
-  an admin picks active FIRE incidents that are really one incident. Nothing is ever linked
-  automatically. Model `app/incident_links.py`, tables `incident_links` + `incident_link_members`
+  an admin picks active FIRE incidents, and burn areas, that are really one incident. Nothing is
+  ever linked automatically. Model `app/incident_links.py`, tables `incident_links` + `incident_link_members`
   (`source_id` is the PK: an incident is in at most one link). Collected data is never touched, so
   unlinking restores what the feed published. Links outlive the incidents (the FY figure needs them);
-  a link left with one member is deleted.
+  a link left with one member, or with no fire, is deleted.
+- **Linked burn areas (2026-12-23):** a burn area in a link is that fire's ground at any distance and
+  any age while a fire of the link is going (`Member.linked`), so never its own area, never added to
+  a reported size, never "planned" in the FY figure. DEECA re-issues a burn area under a new id when
+  it re-maps it, so `_follow_remaps` extends the link AT READ TIME to every burn area of the same
+  name overlapping a linked (or followed) one: `Link.remaps`, nothing stored.
 - **On the wall** linked fires are one area at ANY distance (`build_areas(links=)`, key `link:<id>`,
   name = the link's, else its largest fire) and one in the Fire incidents tile; the card says "1 fire
   (3 linked incidents)". Every record keeps its own marker. **Only the fire wall**: `/fire`,
   `/stats`, the status strip and the feed still count what VicEmergency published.
 - **Mode, per link:** `same` (default; one fire published several times) counts the LARGEST record,
   and the others (`OperationArea.uncounted`) add no size, growth or takeover; `sum` (a complex) adds
-  them. A burn-area footprint near ANY record of a link is that fire's own.
+  them. In `same` a burn-area footprint near ANY record is that fire's own; in `sum` it belongs to the
+  NEAREST fire, so it still measures one that has no reported size.
 - **Burnt area tile:** hover / focus / tap shows `burnt_tip`, how the figure is made up plus the areas
   counted now. If the rule in `fire_areas._area` changes, change that text too.
 - **FY to date** (Options "Show financial year to date", per browser, off by default; off runs no
   query): `stats.fy_burnt` — fires STARTED since 1 July, open or closed, at last known size. Burn-area
   footprints and the fires on them (within `BURN_FIRE_KM`) form a cluster counting the LARGER of the
-  two; links count once; planned burns are excluded and stated apart. So the live figure, which can
+  two, overlapping footprints by their UNION (one burn can be published under two names); `same`
+  links count once, `sum` links as their separate fires; planned burns are excluded and stated apart. So the live figure, which can
   include newly published planned burns, may exceed it. Cached 10 min, reset by a link edit. The test
   run never shows it. `burn_areas_started` now matches fires with precomputed points (a FY is every
   burn x every fire).

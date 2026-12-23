@@ -334,7 +334,7 @@ def burnt_tip(snap, fy=None):
                "Burn areas with no fire on them count when they were published or "
                "re-mapped in the last few hours, or lie close to a fire. This can "
                "include planned burns.",
-               "Incidents linked by an admin count as one fire."])]
+               "Fires and burn areas linked by an admin count as one incident."])]
     if sized:
         rows = [f"{a.name}: {_ha(a.area_ha)}" for a in sized[:BURNT_TIP_AREAS]]
         rest = sized[BURNT_TIP_AREAS:]

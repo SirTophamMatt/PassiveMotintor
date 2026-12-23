@@ -178,6 +178,98 @@ def test_financial_year_says_when_collection_started_late():
     assert stats.fy_burnt(NOW).since == NOW
 
 
+# --- linked burn areas ----------------------------------------------------- #
+def put_burn(sid, lon, d=0.015, name=None, started=NOW, resolved=0):
+    put(sid, lon, geom=square(lon, -37.0, d), feed_type="burn-area",
+        category="Burn Area", category2="Burn Area", headline=name or sid,
+        started=started, resolved=resolved)
+
+
+BURN_HA = ha(square(145.0, -37.0, 0.015))
+
+
+def fy_ha():
+    return stats.fy_burnt(NOW + timedelta(hours=1))
+
+
+@pytest.mark.parametrize("lon", [145.034, 145.09, 147.0])
+def test_a_linked_burn_area_is_the_fires_own_at_any_distance(lon):
+    put("a", size="200 ha")
+    put_burn("burn", lon)
+    assert fy_ha().planned_ha == pytest.approx(BURN_HA, rel=0.03)
+    il.save(["a", "burn"])
+    areas = fa.compute(NOW)["areas"]
+    assert len(areas) == 1 and areas[0].member_ids() == {"a", "burn"}
+    assert areas[0].area_ha == pytest.approx(200)
+    fy = fy_ha()                            # the larger of the two, not planned
+    assert fy.ha == pytest.approx(BURN_HA, rel=0.03) and fy.planned_ha == 0
+    assert fy.fires == 1
+
+
+def test_an_old_linked_burn_area_measures_its_unsized_fire_while_it_is_going():
+    put("a", size="Small")
+    put_burn("burn", 145.3, started=NOW - timedelta(days=40))
+    assert fa.compute(NOW)["areas"][0].area_ha == 0
+    il.save(["a", "burn"])
+    assert fa.compute(NOW)["areas"][0].area_ha == pytest.approx(BURN_HA, rel=0.03)
+    database.execute("UPDATE fire_incidents SET resolved = 1 WHERE source_id = 'a'")
+    assert fa.compute(NOW)["areas"] == []
+
+
+def test_a_link_follows_a_burn_area_when_it_is_remapped():
+    put("a", size="200 ha")
+    put_burn("v1", 145.3, name="Big Burn")
+    il.save(["a", "v1"])
+    database.execute("UPDATE fire_incidents SET resolved = 1 WHERE source_id = 'v1'")
+    put_burn("v2", 145.31, name="big  burn")            # overlaps v1
+    put_burn("v3", 145.32, name="Big Burn")             # overlaps v2 only
+    put_burn("far", 147.0, name="Big Burn")             # same name, elsewhere
+    put_burn("other", 145.3, name="Another Burn")       # same ground, other name
+    assert sorted(il.links()[0].remaps) == ["v2", "v3"]
+    area = next(a for a in fa.compute(NOW)["areas"] if a.link)
+    assert {"a", "v2", "v3"} <= area.member_ids() and "far" not in area.member_ids()
+    assert area.area_ha == pytest.approx(200, abs=BURN_HA * 1.1)
+    assert {s for s, _ in il.linkable()} == {"far", "other"}
+    with pytest.raises(il.LinkError):
+        il.save(["v2"], link_id=il.links()[0].id)
+    il.remove("v1")
+    assert il.by_incident() == {}
+
+
+def test_separate_fires_each_keep_their_own_burn_area():
+    put("a", size="200 ha"), put("b", 145.2, size="Small")
+    put_burn("burn", 145.2)
+    il.save(["a", "b"], mode=il.SUM)
+    want = pytest.approx(200 + BURN_HA, rel=0.03)
+    assert fa.compute(NOW)["areas"][0].area_ha == want
+    assert fy_ha().ha == want and fy_ha().fires == 1
+    il.unlink(il.links()[0].id)
+    # The same with the burn area linked from further away.
+    database.execute("DELETE FROM fire_incidents WHERE source_id = 'burn'")
+    put_burn("burn", 145.3)
+    il.save(["a", "b", "burn"], mode=il.SUM)
+    assert fa.compute(NOW)["areas"][0].area_ha == want
+    assert fy_ha().ha == want and fy_ha().planned_ha == 0
+
+
+def test_the_same_ground_under_two_names_counts_once_in_the_year():
+    put("a", size="200 ha"), put("b", 145.005, size="190 ha")
+    put_burn("b1", 145.0, name="One"), put_burn("b2", 145.0, name="Two")
+    il.save(["a", "b"])
+    assert fy_ha().ha == pytest.approx(BURN_HA, rel=0.03)
+
+
+def test_a_link_needs_a_fire():
+    put("a")
+    put_burn("b1", 145.3), put_burn("b2", 146.3)
+    assert [s for s, _ in il.linkable()] == ["a", "b1", "b2"]       # fires first
+    with pytest.raises(il.LinkError):
+        il.save(["b1", "b2"])
+    il.save(["a", "b1", "b2"])
+    il.remove("a")
+    assert il.links() == []
+
+
 # --- admin panel ----------------------------------------------------------- #
 OUT = [{"id": i, "property": p} for i, p in (
     ("admin-link-list", "children"), ("admin-link-pick", "options"),
@@ -207,7 +299,7 @@ def test_only_an_admin_can_link(monkeypatch):
     assert r.status_code == 200 and il.links() == []
     monkeypatch.setattr(auth, "is_admin", lambda: True)
     r = _press(client, ["a", "b"])
-    assert r.status_code == 200 and "Linked 2 incidents" in r.get_data(as_text=True)
+    assert r.status_code == 200 and "Linked 2 records" in r.get_data(as_text=True)
     assert il.links()[0].name == "Joined"
     assert "already linked" in _press(client, ["a", "b"]).get_data(as_text=True)
 
