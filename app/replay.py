@@ -114,6 +114,42 @@ def fire_at(when):
                                        "entity_key")
 
 
+def burn_areas_between(start, end):
+    """Burn-area shapes on the feed at any time from `start` to `end`: for each
+    burn area the shape it had at `start` plus every re-mapping up to `end`,
+    oldest first.
+
+    Shapes come from `fire_area_history` (what the fire collector saw, when it
+    saw it), so a growing perimeter replays as it grew. A burn area is over at
+    `left_at`, when it dropped out of the feed (None = still published); one
+    that dropped out and came back is shown throughout, as only its latest
+    departure is kept.
+    """
+    lo, hi = _stamp(start), _stamp(end)
+    df = database.read_df(
+        "SELECT h.source_id, h.recorded_at, h.geometry, h.area_ha, "
+        "f.headline, f.location, f.created, "
+        "CASE WHEN f.resolved = 1 THEN f.last_seen END AS left_at "
+        "FROM fire_area_history h JOIN fire_incidents f ON f.source_id = h.source_id "
+        "WHERE f.feed_type = 'burn-area' AND h.recorded_at <= ? "
+        "AND (f.resolved = 0 OR f.last_seen > ?) "
+        "AND NOT EXISTS (SELECT 1 FROM fire_area_history n "
+        "  WHERE n.source_id = h.source_id AND n.recorded_at <= ? "
+        "  AND n.recorded_at > h.recorded_at) "
+        "ORDER BY h.source_id, h.recorded_at, h.id", [hi, lo, lo])
+    return df
+
+
+def burn_areas_at(when):
+    return burn_areas_between(when, when)
+
+
+def burn_areas_from():
+    """When burn-area shapes started being recorded, or None."""
+    df = database.read_df("SELECT MIN(recorded_at) AS t FROM fire_area_history")
+    return _to_dt(df.iloc[0]["t"]) if not df.empty and df.iloc[0]["t"] else None
+
+
 def roads_at(when):
     return history.state_at(history.ROADS, when)
 
@@ -252,6 +288,7 @@ def aws_at(when):
 # Layer key -> historical frame provider. Keys match the unified map's, so the
 # same renderers draw both maps.
 LAYER_PROVIDERS = {
+    "burn": burn_areas_at,
     "fire": fire_at,
     "bomwarn": bomwarn_at,
     "flood": flood_at,
@@ -392,6 +429,21 @@ def coverage(event_start):
 
 def coverage_note(event_start):
     """One paragraph stating the limits, in plain words."""
+    return _journal_note(event_start) + _burn_note(event_start)
+
+
+def _burn_note(event_start):
+    """Burn areas have their own, later, start date; said only when it matters."""
+    since = burn_areas_from()
+    if since is None:
+        return " No burn areas have been recorded yet."
+    if event_start and event_start >= since:
+        return ""
+    return (" Burn areas were recorded from %s, so none are shown before then."
+            % since.strftime("%d %B %Y"))
+
+
+def _journal_note(event_start):
     info = coverage(event_start)
     journal_from = info["journal_from"]
     if journal_from is None:

@@ -14,8 +14,9 @@ What goes in (all from stored data — nothing here fetches, same rule as
   changing as it did. Every gauge that reached Minor or above during the event
   gets a height graph with its class levels, grouped by river (the BoM
   catchment), and a cursor that follows the replay clock.
-* **VicEmergency warnings and incidents** from the state journal (burn-area
-  footprints left out — static plan data, not events).
+* **VicEmergency warnings and incidents** from the state journal (burn areas
+  are kept apart from them, below).
+* **Burn areas**, each re-mapped shape from when it was recorded.
 * **Road disruptions, weather-related only** — the flood wall's rule: the
   cause is flooding, weather/storm or trees/debris (`roads.data.causes_of`),
   and the disruption started during the event. A months-old landslip closure
@@ -40,12 +41,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+from shapely.geometry import shape
 
 from app import database, history, intel_feed, map_icons, replay
 from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
 from app.modules.roads import data as roads_data
 from app.pages import fire as fire_page
+from app.pages import unified
 
 log = logging.getLogger(__name__)
 
@@ -206,6 +209,30 @@ def fire_entities(start, end, geoms):
                 geoms.add(r.get("geometry")), _fire_hover(r, kind),
                 fire_data.agency_of(r.get("source_org")), incident_type(r),
                 fire_page.marker_icon(r, kind)])
+        if states:
+            out.append({"k": str(key), "s": _collapse(states)})
+    return out
+
+
+def burn_entities(start, end, geoms):
+    """Burn areas as change lists, one state per recorded shape.
+
+    State row: [t, active, lat, lon, geom index, hover]."""
+    df = replay.burn_areas_between(start, end)
+    out = []
+    for key, grp in df.groupby("source_id", sort=False):
+        states = []
+        for _, r in grp.iterrows():
+            try:
+                pt = shape(json.loads(r["geometry"])).representative_point()
+            except (ValueError, TypeError, AttributeError):
+                continue
+            states.append([max(_minutes(_dt(r["recorded_at"]), start), -1), 1,
+                           round(pt.y, COORD_DECIMALS), round(pt.x, COORD_DECIMALS),
+                           geoms.add(r["geometry"]), unified.burn_hover(r)])
+        left = _dt(grp.iloc[0]["left_at"])
+        if states and left and left <= end:
+            states.append([max(_minutes(left, start), -1), 0] + states[-1][2:])
         if states:
             out.append({"k": str(key), "s": _collapse(states)})
     return out
@@ -486,12 +513,13 @@ def build_package(tag_id):
             "stale_minutes": STALE_MINUTES,
             "power_stale_minutes": POWER_STALE_MINUTES,
         },
-        "colours": dict(fire_page.KIND_COLOURS),
+        "colours": {**fire_page.KIND_COLOURS, "Burn areas": fire_page.BURN_COLOUR},
         # The map icon set (name -> SVG), registered on the player's map the
         # same way assets/map_icons.js does it in the app.
         "icons": {name: map_icons.svg(name) for name in map_icons.ICONS},
         "agencies": [[k, v] for k, v in fire_data.AGENCY_LABELS.items()],
         "fire": _section("fire", lambda: fire_entities(start, end, geoms), []),
+        "burns": _section("burns", lambda: burn_entities(start, end, geoms), []),
         "roads": _section("roads", lambda: road_entities(start, end, geoms), []),
         "bom": _section("bom", lambda: bom_warnings(start, end), []),
         "gauges": _section("flood", lambda: flood_gauges(start, end), []),
