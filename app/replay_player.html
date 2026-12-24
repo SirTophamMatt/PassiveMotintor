@@ -127,7 +127,10 @@ kbd { border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; font-
         <option value="180">3 hours / sec</option>
       </select></label>
     <span class="muted small" id="position"></span>
-    <button id="opts-btn" aria-expanded="false" aria-controls="options" style="margin-left:auto">⚙ Options</button>
+    <label class="small" style="margin-left:auto; display:inline-flex; align-items:center; gap:5px; cursor:pointer"
+      title="Show or hide all VicEmergency warnings on the map. Each level is under Options, or click it in the map's legend.">
+      <input type="checkbox" id="warn-all" checked> Warnings on map</label>
+    <button id="opts-btn" aria-expanded="false" aria-controls="options">⚙ Options</button>
   </div>
   <div id="options" class="options" hidden>
     <div class="options-head"><b>Options</b>
@@ -361,8 +364,29 @@ $("layers").innerHTML = LAYERS.map(function (l, i) {
 }).join("");
 $("layers").addEventListener("change", function (e) {
   var i = e.target.getAttribute("data-layer");
-  if (i !== null) { on[LAYERS[+i][0]] = e.target.checked; drawMap(true); }
+  if (i !== null) setLayers([LAYERS[+i][0]], e.target.checked);
 });
+// One switch per layer, wherever it is changed (Options, the Warnings box, the
+// map's legend), so the choice holds while the replay runs.
+var WARN_LAYERS = ["Emergency Warning", "Watch and Act", "Advice"];
+function setLayers(names, show) {
+  names.forEach(function (n) { on[n] = show; });
+  LAYERS.forEach(function (l, i) {
+    $("layers").querySelector('[data-layer="' + i + '"]').checked = on[l[0]]; });
+  var shown = WARN_LAYERS.filter(function (n) { return on[n]; }).length;
+  $("warn-all").checked = shown === WARN_LAYERS.length;
+  $("warn-all").indeterminate = shown > 0 && shown < WARN_LAYERS.length;
+  drawMap(true);
+}
+$("warn-all").addEventListener("change", function (e) { setLayers(WARN_LAYERS, e.target.checked); });
+// Legend entry -> layer. A gauge class is not a layer of its own, so it is
+// remembered by name.
+var legendHidden = {};
+function legendClick(name) {
+  if (name === "Burn area") name = "Burn areas";
+  if (name in on) setLayers([name], !on[name]);
+  else { legendHidden[name] = !legendHidden[name]; drawMap(true); }
+}
 
 // ---- incident filters (agency + type) -------------------------------------------
 // Warnings are never filtered: a flood debrief needs every warning, while the
@@ -641,6 +665,12 @@ function drawMap(force) {
     lat: [focus.lat], lon: [focus.lon], hoverinfo: "skip", showlegend: false,
     marker: {size: 30, color: "#4ea1ff", opacity: 0.45}});
   if (!traces.length) traces.push({type: "scattermap", lat: [], lon: [], showlegend: false});
+  // A layer switched off stays in the legend, greyed, so a click brings it back.
+  traces.forEach(function (tr) { if (legendHidden[tr.name]) tr.visible = "legendonly"; });
+  LAYERS.forEach(function (l) {
+    if (l[3] && !on[l[0]]) traces.push({type: "scattermap", mode: "markers", name: l[0],
+      visible: "legendonly", lat: [null], lon: [null], marker: {size: 11, color: l[2]}});
+  });
 
   var style = $("basemap").value;
   var layout = {
@@ -730,6 +760,10 @@ function bindMap() {
       var m = mapEl._fullLayout && mapEl._fullLayout.map;
       if (m) view = {center: {lat: m.center.lat, lon: m.center.lon}, zoom: m.zoom};
     });
+    // Plotly's own legend toggle is undone by the next redraw and never reaches
+    // the area fills, so the legend drives the layer switches instead.
+    mapEl.on("plotly_legendclick", function (ev) { legendClick(ev.data[ev.curveNumber].name); return false; });
+    mapEl.on("plotly_legenddoubleclick", function () { return false; });
     mapEl.on("plotly_click", function (ev) {
       var pt = ev.points && ev.points[0];
       if (pt && pt.customdata != null && D.gauges[pt.customdata].r) showGauge(pt.customdata);

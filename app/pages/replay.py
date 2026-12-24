@@ -49,13 +49,33 @@ SEVERITY_COLOUR = {3: "#d62728", 2: "#ff7f0e", 1: "#e6c700", 0: "#5b8def"}
 EXPORT_ROUTE = "/replay/export"
 
 
-# The unified map's layers plus burn areas, which the live map does not offer.
-LAYER_OPTIONS = unified.LAYER_OPTIONS[:1] + [
+# The unified map's layers, with its "Fire & warnings" split in two, plus burn
+# areas, which the live map does not offer.
+LAYER_OPTIONS = [
+    {"label": unified._layer_label("wd-warn-watchact-other", "Warnings"),
+     "value": "warnings"},
+    {"label": unified._layer_label("wd-inc-fire", "Fires & incidents"),
+     "value": "fire"},
     {"label": html.Span([" ", html.Span("■", style={
         "color": fire_page.BURN_COLOUR, "fontSize": "17px", "lineHeight": 1,
         "margin": "0 6px 0 3px"}), "Burn areas"]), "value": "burn"},
 ] + unified.LAYER_OPTIONS[1:]
-DEFAULT_LAYERS = unified.DEFAULT_LAYERS + ["burn"]
+DEFAULT_LAYERS = unified.DEFAULT_LAYERS + ["warnings", "burn"]
+
+
+def split_warnings(layers, source):
+    """(map layers, source) with VicEmergency warnings and incidents switched
+    separately. The map draws both from its one "fire" layer."""
+    warnings, incidents = "warnings" in layers, "fire" in layers
+
+    def filtered(key):
+        df = source(key)
+        if key != "fire" or warnings == incidents or df is None or df.empty:
+            return df
+        is_warning = df.apply(fire_page._kind, axis=1).isin(fire_page.WARNING_KINDS)
+        return df[is_warning == warnings]
+    on = [k for k in layers if k not in ("warnings", "fire")]
+    return on + (["fire"] if warnings or incidents else []), filtered
 
 
 def layout():
@@ -381,9 +401,11 @@ def register_callbacks(app):
 
         kpis = [ui.kpi_card(k["label"], k["value"])
                 for k in replay_data.historical_kpis(selected)]
-        figure = unified.map_figure(
-            layers, dark, source=replay_data.frame_source(selected),
-            uirevision="replay-map")
+        on, source = split_warnings(layers, replay_data.frame_source(selected))
+        figure = unified.map_figure(on, dark, source=source, uirevision="replay-map")
+        # A legend click lasted only until the next step and left the areas
+        # drawn; the Layers checkboxes hold.
+        figure.update_layout(legend=dict(itemclick=False, itemdoubleclick=False))
         entries = replay_data.timeline(window["start"], window["end"])
         position = "%s into the event · %s of %s" % (
             replay_data.format_duration(selected - window["start"]),
