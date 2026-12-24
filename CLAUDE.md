@@ -771,6 +771,12 @@ reaching for live data would leave the replay map empty.
   feed (`fire_incidents.last_seen` once resolved). They stay out of every incident count. Recorded
   only since the fire wall was built (2026-10-08): `coverage_note` says so for an earlier event.
   `/map` does not offer the layer.
+- **Warning toggles (2026-12-24).** Plotly's own legend toggle was lost on every tick and never reached
+  the area fills. In the player the legend now drives the same `on` switches as Options
+  (`legendClick` / `setLayers`; a layer switched off stays in the legend, greyed) and a **Warnings on
+  map** box in the controls bar switches all three levels. On `/replay` the "Fire & warnings" layer is
+  split into **Warnings** and **Fires & incidents** (`split_warnings`), and its legend is not clickable.
+  Hiding warnings never changes the counts.
 
 ## Journal timing fix (2026-10-09)
 - **Two writer faults found via the replay export.** `effective_ts` was the feed's `updated`, which

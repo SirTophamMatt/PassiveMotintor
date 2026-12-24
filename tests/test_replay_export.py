@@ -219,6 +219,35 @@ def test_replay_map_draws_burn_areas_under_everything(event):
     assert not fig.layout.map.layers
 
 
+def test_replay_switches_warnings_apart_from_incidents(event):
+    square = {"type": "Polygon", "coordinates": [[[145, -37], [145.1, -37],
+                                                  [145.1, -37.1], [145, -37]]]}
+    for key, state in (
+            ("w", {"feed_type": "warning", "category1": "Advice",
+                   "warning_level": "Advice", "geometry": json.dumps(square)}),
+            ("i", {"feed_type": "incident", "category1": "Fire"})):
+        history.record_state(history.FIRE, key, {"location": key, **state},
+                             effective_ts=at(1), latitude=-37.0, longitude=145.0)
+
+    def drawn(layers):
+        on, source = replay_page.split_warnings(layers, replay.frame_source(at(5)))
+        fig = unified.map_figure(on, True, source=source)
+        return ({t.name for t in fig.data if t.name}, len(fig.layout.map.layers or ()))
+    assert drawn(["warnings", "fire"]) == ({"Advice", "Fire"}, 2)
+    assert drawn(["warnings"]) == ({"Advice"}, 2)
+    assert drawn(["fire"]) == ({"Fire"}, 0)
+    assert drawn([]) == (set(), 0)
+    assert {"warnings", "fire"} <= set(replay_page.DEFAULT_LAYERS)
+
+
+def test_player_legend_drives_the_layer_switches():
+    """Plotly's own legend toggle was lost on every playback redraw and left
+    the areas drawn (behaviour verified in Chromium)."""
+    page = replay_export.TEMPLATE.read_text(encoding="utf-8")
+    assert 'id="warn-all"' in page
+    assert re.search(r'plotly_legendclick".*legendClick\(.*return false', page)
+
+
 def test_coverage_says_when_burn_areas_start(event):
     assert "No burn areas have been recorded" in replay.coverage_note(T0)
     _burn("b", [(30, .01)])
