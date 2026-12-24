@@ -28,6 +28,7 @@ from dash import ALL, Input, Output, State, ctx, dcc, html
 from app import replay as replay_data
 from app import replay_export
 from app import ui
+from app.pages import fire as fire_page
 from app.pages import unified
 
 log = logging.getLogger(__name__)
@@ -48,6 +49,15 @@ SEVERITY_COLOUR = {3: "#d62728", 2: "#ff7f0e", 1: "#e6c700", 0: "#5b8def"}
 EXPORT_ROUTE = "/replay/export"
 
 
+# The unified map's layers plus burn areas, which the live map does not offer.
+LAYER_OPTIONS = unified.LAYER_OPTIONS[:1] + [
+    {"label": html.Span([" ", html.Span("■", style={
+        "color": fire_page.BURN_COLOUR, "fontSize": "17px", "lineHeight": 1,
+        "margin": "0 6px 0 3px"}), "Burn areas"]), "value": "burn"},
+] + unified.LAYER_OPTIONS[1:]
+DEFAULT_LAYERS = unified.DEFAULT_LAYERS + ["burn"]
+
+
 def layout():
     return html.Div([
         html.H2("Event Replay"),
@@ -64,8 +74,8 @@ def layout():
             ], className="panel"),
             html.Div([
                 html.H4("Layers"),
-                dcc.Checklist(id="replay-layers", options=unified.LAYER_OPTIONS,
-                              value=unified.DEFAULT_LAYERS,
+                dcc.Checklist(id="replay-layers", options=LAYER_OPTIONS,
+                              value=DEFAULT_LAYERS,
                               labelStyle={"display": "block"}),
             ], className="panel"),
         ], className="panel-row"),
@@ -353,7 +363,7 @@ def register_callbacks(app):
         Input("theme-store", "data"))
     def render(offset, tag_id, layers, dark):
         dark = bool(dark)
-        layers = layers if layers is not None else unified.DEFAULT_LAYERS
+        layers = layers if layers is not None else DEFAULT_LAYERS
         if not tag_id:
             empty = unified.map_figure([], dark, source=lambda _k: None,
                                        uirevision="replay-map")

@@ -346,6 +346,7 @@ var LAYERS = [
   ["Fire", "", C["Fire"], true, "wd-inc-fire"],
   ["Other incident", "", C["Other incident"], true, "wd-inc-other"],
   ["Met (weather)", "", C["Met (weather)"], true, "wd-inc-met"],
+  ["Burn areas", "", C["Burn areas"], true],
   ["Road closures", "bar", "#d62728", true, "wd-road-closure"],
   ["Other road disruptions", "bar", "#ff9f1c", true, "wd-road-other"],
   ["Gauges ≥ Minor", "", "#e6c700", true, "wd-gauge-moderate"],
@@ -426,13 +427,17 @@ function fc(geomIdx) {
 
 // ---- state at t ---------------------------------------------------------------
 function snapshot(t) {
-  var s = {fire: [], warnings: 0, incidents: 0, roads: [], gauges: [], bom: [], power: [], sig: []};
+  var s = {fire: [], warnings: 0, incidents: 0, burns: [], roads: [], gauges: [], bom: [], power: [], sig: []};
   D.fire.forEach(function (e, i) {
     var k = at(e.s, t); s.sig.push(k);
     if (k < 0 || !e.s[k][1]) return;
     var r = e.s[k];
     if (r[2] in WARN) { s.fire.push(r); s.warnings++; }
     else if (incidentShown(r)) { s.fire.push(r); s.incidents++; }
+  });
+  D.burns.forEach(function (e) {
+    var k = at(e.s, t); s.sig.push(k);
+    if (k >= 0 && e.s[k][1]) s.burns.push(e.s[k]);
   });
   D.outages.forEach(function (o) {
     var k = at(o.s, t); s.sig.push(k);
@@ -527,6 +532,16 @@ function drawMap(force) {
   lastSig = sig; lastDraw = now; pendingDraw = false;
 
   var traces = [], fills = {};
+  // Burn areas: brown areas under everything, hover on an invisible marker.
+  if (on["Burn areas"] && s.burns.length) {
+    fills["Burn areas"] = s.burns.map(function (r) { return r[4]; });
+    traces.push({type: "scattermap", mode: "markers", name: "Burn area", legendgroup: "burn",
+      lat: [null], lon: [null], hoverinfo: "skip", marker: {size: 11, color: C["Burn areas"]}});
+    traces.push({type: "scattermap", mode: "markers", name: "Burn area", legendgroup: "burn", showlegend: false,
+      lat: s.burns.map(function (r) { return r[2]; }), lon: s.burns.map(function (r) { return r[3]; }),
+      text: s.burns.map(function (r) { return r[5]; }), hoverinfo: "text",
+      marker: {size: 16, color: C["Burn areas"], opacity: 0}});
+  }
   // Warnings: area fill + outline, hover on an invisible centre marker; a
   // warning with no area keeps a visible marker.
   ["Advice", "Watch and Act", "Emergency Warning"].forEach(function (kind) {
@@ -645,8 +660,9 @@ function drawMap(force) {
 // update Plotly removes and re-adds every layer and source, and the frames in
 // between show no areas at all. These layers are created once and only their
 // data is swapped (`setData`), which MapLibre does without a blank frame.
-// Bottom to top: incident areas, then warnings by rising level.
+// Bottom to top: burn areas, incident areas, then warnings by rising level.
 var FILL_LAYERS = [
+  ["Burn areas", "fill", 0.3], ["Burn areas", "line", 1.5],
   ["Fire", "fill", 0.2], ["Other incident", "fill", 0.2], ["Met (weather)", "fill", 0.2],
   ["Advice", "fill", 0.35], ["Advice", "line", 2],
   ["Watch and Act", "fill", 0.35], ["Watch and Act", "line", 2],

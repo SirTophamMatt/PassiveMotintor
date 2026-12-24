@@ -12,7 +12,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from app import database, history, replay_export, tags
+from app import database, history, replay, replay_export, tags
+from app.pages import replay as replay_page
+from app.pages import unified
 
 T0 = datetime(2026, 8, 11, 12, 0, 0)
 
@@ -167,7 +169,64 @@ def test_fire_entities_carry_kind_and_dedupe_geometry(event):
     assert len(pkg["geoms"]) == 1
 
 
-def test_burn_areas_are_left_out(event):
+def _burn(sid, shapes, left=None):
+    """A burn area whose shape was recorded at each (minute, half-width)."""
+    for m, d in shapes:
+        ring = [[145 - d, -37 - d], [145 + d, -37 - d], [145 + d, -37 + d],
+                [145 - d, -37 + d], [145 - d, -37 - d]]
+        geom = json.dumps({"type": "MultiPolygon", "coordinates": [[ring]]})
+        database.insert_rows("fire_area_history", [{
+            "source_id": sid, "recorded_at": stamp(at(m)), "geometry": geom,
+            "geom_hash": str(d), "area_ha": d * 1000}])
+    database.insert_rows("fire_incidents", [{
+        "source_id": sid, "feed_type": "burn-area", "headline": "Seacombe <b>",
+        "created": stamp(at(-60)), "first_seen": stamp(at(shapes[0][0])),
+        "last_seen": stamp(at(left if left is not None else 9999)),
+        "resolved": 0 if left is None else 1, "geometry": geom}])
+
+
+def test_burn_areas_replay_each_shape_from_when_it_was_recorded(event):
+    _burn("grows", [(-500, .01), (-100, .02), (60, .03), (700, .04)])
+    _burn("leaves", [(-100, .01)], left=120)
+    _burn("over", [(-300, .01)], left=-50)
+    _burn("later", [(700, .01)])
+    pkg = _package(event)
+    burns = {e["k"]: e["s"] for e in pkg["burns"]}
+    assert set(burns) == {"grows", "leaves"}
+    assert [(s[0], s[1]) for s in burns["grows"]] == [(-1, 1), (60, 1)]
+    assert "20 ha" in burns["grows"][0][5] and "30 ha" in burns["grows"][1][5]
+    assert "Seacombe &lt;b&gt;" in burns["grows"][0][5]
+    assert [(s[0], s[1]) for s in burns["leaves"]] == [(-1, 1), (120, 0)]
+    assert pkg["colours"]["Burn areas"]
+
+    def on_map(m):
+        df = replay.burn_areas_at(at(m))
+        return dict(zip(df["source_id"], df["area_ha"]))
+    assert on_map(-200) == {"grows": 10, "over": 10}
+    assert on_map(0) == {"grows": 20, "leaves": 10}
+    assert on_map(60) == {"grows": 30, "leaves": 10}
+    assert on_map(120) == {"grows": 30}
+
+
+def test_replay_map_draws_burn_areas_under_everything(event):
+    _burn("b", [(0, .01)])
+    fig = unified.map_figure(["burn"], True, source=replay.frame_source(at(5)))
+    assert [lay.type for lay in fig.layout.map.layers] == ["fill", "line"]
+    assert unified.LAYER_ORDER[0] == "burn"
+    assert "burn" in replay_page.DEFAULT_LAYERS
+    assert "burn" not in unified.DEFAULT_LAYERS
+    fig = unified.map_figure(["burn"], True, source=replay.frame_source(at(-5)))
+    assert not fig.layout.map.layers
+
+
+def test_coverage_says_when_burn_areas_start(event):
+    assert "No burn areas have been recorded" in replay.coverage_note(T0)
+    _burn("b", [(30, .01)])
+    assert "Burn areas were recorded from 11 August 2026" in replay.coverage_note(T0)
+    assert "Burn areas" not in replay.coverage_note(at(30))
+
+
+def test_burn_areas_are_never_incidents(event):
     history.record_state(history.FIRE, "b1", {"feed_type": "burn-area"},
                          effective_ts=at(10))
     assert _package(event)["fire"] == []

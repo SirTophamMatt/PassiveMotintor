@@ -764,6 +764,14 @@ reaching for live data would leave the replay map empty.
   recorded counts beside the journal's reconstruction by feed type / level / type / agency.
 - Tests: `tests/test_replay_export.py`.
 
+- **Burn areas (2026-12-24)**, on `/replay` and in the player: layer `burn` / "Burn areas", on by
+  default, brown, under everything, every burn area published at that moment (older footprints
+  included; the hover gives name, hectares, date). Shapes come from `fire_area_history`
+  (`replay.burn_areas_between`), so a perimeter grows as it was re-mapped and disappears when it left the
+  feed (`fire_incidents.last_seen` once resolved). They stay out of every incident count. Recorded
+  only since the fire wall was built (2026-10-08): `coverage_note` says so for an earlier event.
+  `/map` does not offer the layer.
+
 ## Journal timing fix (2026-10-09)
 - **Two writer faults found via the replay export.** `effective_ts` was the feed's `updated`, which
   does NOT move when an entity merely drops out of the feed or reappears after a blip. So (1) every

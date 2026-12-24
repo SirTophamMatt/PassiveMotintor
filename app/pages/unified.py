@@ -12,6 +12,7 @@ user's pan/zoom — you can sit zoomed on a fireground while data updates under 
 """
 import json
 import logging
+from html import escape as html_escape
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -130,6 +131,47 @@ def render_fire(df):
                 fills.append(layer)
         fills += fire_page.warning_area_layers(df)
     return traces, fills
+
+
+def render_burn(df):
+    """Burn areas (VicEmergency `burn-area` footprints), with a hidden marker in
+    each carrying the hover. Drawn by Replay; the live map does not offer it."""
+    if df is None or df.empty:
+        return [], []
+    colour = fire_page.BURN_COLOUR
+    feats, lats, lons, texts = [], [], [], []
+    for _, r in df.iterrows():
+        try:
+            geom = json.loads(r["geometry"])
+            pt = shape(geom).representative_point()
+        except (ValueError, TypeError, AttributeError):
+            continue
+        feats.append({"type": "Feature", "geometry": geom, "properties": {}})
+        lats.append(pt.y); lons.append(pt.x)
+        texts.append(burn_hover(r))
+    if not feats:
+        return [], []
+    base = {"sourcetype": "geojson", "below": "traces", "color": colour,
+            "source": {"type": "FeatureCollection", "features": feats}}
+    fills = [{**base, "type": "fill", "opacity": 0.3},
+             {**base, "type": "line", "line": {"width": 1.5}}]
+    return [
+        go.Scattermap(mode="markers", lat=lats, lon=lons, name="Burn area",
+                      legendgroup="burn", showlegend=False, hoverinfo="text",
+                      marker=dict(size=16, color=colour, opacity=0), text=texts),
+        go.Scattermap(mode="markers", lat=[None], lon=[None], name="Burn area",
+                      legendgroup="burn", hoverinfo="skip",
+                      marker=dict(size=11, color=colour))], fills
+
+
+def burn_hover(r):
+    name = _val(r, "headline") or _val(r, "location") or "Unnamed"
+    bits = ["Burn area"]
+    if pd.notna(r.get("area_ha")):
+        bits.append("{:,.0f} ha".format(r["area_ha"]))
+    if _val(r, "created"):
+        bits.append("dated " + _val(r, "created")[:10])
+    return "<b>%s</b><br>%s" % (html_escape(name), " · ".join(bits))
 
 
 def _fire_hover(r):
@@ -556,6 +598,7 @@ def render_wind(df):
 
 # Draw order (back to front) and the renderer for each layer.
 RENDERERS = {
+    "burn": render_burn,
     "fire": render_fire,
     "bomwarn": render_bomwarn,
     "flood": render_flood,
@@ -565,7 +608,8 @@ RENDERERS = {
     "rain": render_rain,
     "wind": render_wind,
 }
-LAYER_ORDER = ("bomwarn", "fire", "flood", "roads", "storm", "power", "rain", "wind")
+LAYER_ORDER = ("burn", "bomwarn", "fire", "flood", "roads", "storm", "power", "rain",
+               "wind")
 
 # Where the LIVE map gets each layer's data. Replay passes its own provider
 # returning historical frames for the same keys.
