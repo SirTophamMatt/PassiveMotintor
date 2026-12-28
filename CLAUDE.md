@@ -778,6 +778,27 @@ reaching for live data would leave the replay map empty.
   split into **Warnings** and **Fires & incidents** (`split_warnings`), and its legend is not clickable.
   Hiding warnings never changes the counts.
 
+## Significant events — /incidents (built 2026-12-29)
+- **`/incidents`** (public, Map menu; `app/pages/incidents.py`, model `app/incident_events.py`): every
+  incident on record (warnings, burn areas and Total Fire Bans excluded), 50 a page, newest first, with
+  started / finished / duration. An **admin** presses **Mark significant**; everyone gets **▶ Replay**
+  (`/replay?event=<tag id>`, read by `open_linked_event`). The callback re-checks auth.
+- **It is an ordinary event tag** with `event_tags.incident_id` set (unique; hand-made tags keep NULL),
+  so Replay, the player, exports, Stats and Admin's tag list work unchanged.
+- **Start** = the earlier of the feed's `created` and our `first_seen`, stored when tagged. **Finish is
+  never stored**: `tags._with_finish` fills it on read for `list_tags` / `get_tag`, so the event ends when
+  the incident closes and reopens if it does. An end set in Admin wins from then on.
+- **Finish comes from the journal** (`history.closed_times`: the first inactive state since it was last
+  active), NOT `last_seen`, which keeps moving while a "Safe" incident stays in the feed. `last_seen` is
+  the fallback for incidents closed before the journal existed.
+- **Linked fires are one event** (first start to last finish, tagged once). A link made AFTER tagging
+  moves the finish but not the stored start.
+- The replay map opens on the incident (`event_window()["focus"]`, zoom 10). It uses `meta.wdFocus`
+  because `graph_calm.keepView` ignores a view it has seen before. All layers and the timeline stay statewide.
+- **Local trap:** Plotly 6 asks for `<symbol>-15`, so no map draws its `wd-…` icons on a machine with
+  Plotly 6 (this repo's old venv has 6.9). Plotly 7 asks for the plain name and draws them.
+- Tests: `tests/test_incident_events.py`.
+
 ## Journal timing fix (2026-10-09)
 - **Two writer faults found via the replay export.** `effective_ts` was the feed's `updated`, which
   does NOT move when an entity merely drops out of the feed or reappears after a blip. So (1) every

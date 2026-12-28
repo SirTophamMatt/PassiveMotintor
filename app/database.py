@@ -780,7 +780,8 @@ CREATE TABLE IF NOT EXISTS event_tags (
     start_ts TEXT NOT NULL,
     end_ts TEXT,
     notes TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    incident_id TEXT             -- fire_incidents.source_id (app/incident_events.py)
 );
 CREATE INDEX IF NOT EXISTS idx_event_tags_start ON event_tags (start_ts);
 
@@ -1006,6 +1007,11 @@ def init_db(backup=True):
         _ensure_column(conn, "power_outages", "outage_ref", "TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_outages_ref "
                      "ON power_outages (outage_ref, restored)")
+        # Significant events (2026-12-29): a tag that follows one incident. One
+        # per incident; hand-made tags keep NULL, which UNIQUE ignores.
+        _ensure_column(conn, "event_tags", "incident_id", "TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_event_tags_incident "
+                     "ON event_tags (incident_id)")
         # Pager parser v2 (2026-09-24): appliances + a version so stored rows
         # are re-parsed when the parser improves (scraper.reparse_stale).
         _ensure_column(conn, "pager_messages", "units_json", "TEXT")

@@ -507,6 +507,7 @@ def build_package(tag_id):
             "end": end.strftime("%Y-%m-%dT%H:%M:%S"),
             "minutes": max(_minutes(end, start), 1),
             "ongoing": window["ongoing"],
+            "focus": window["focus"],
             "generated": datetime.now().strftime("%d %b %Y %H:%M"),
             "coverage": replay.coverage_note(start),
             "road_causes": [roads_data.CAUSE_LABELS[c] for c in ROAD_CAUSES],

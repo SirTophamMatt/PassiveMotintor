@@ -409,6 +409,28 @@ def entity_history(source, entity_key):
     return _empty_state_frame() if df.empty else _expand(df)
 
 
+def closed_times(source, entity_keys):
+    """{entity_key: when it closed} for entities whose last recorded state is
+    inactive: the first inactive state since it was last active. (A closed
+    incident can stay in the feed as "Safe" and still be edited, so the latest
+    row is not when it closed.)"""
+    keys = [str(k) for k in entity_keys]
+    if not keys:
+        return {}
+    df = database.read_df(
+        "SELECT entity_key, active, eff FROM ("
+        + _corrected("source = ? AND entity_key IN (%s)"
+                     % ",".join("?" * len(keys)))
+        + ") ORDER BY entity_key, eff, id", [source] + keys)
+    out = {}
+    for key, active, eff in zip(df["entity_key"].astype(str), df["active"], df["eff"]):
+        if active:
+            out.pop(key, None)
+        else:
+            out.setdefault(key, eff)
+    return out
+
+
 def journal_summary():
     """Per-source row counts, entity counts and coverage — for the Admin page
     and for Replay's honesty banner."""
