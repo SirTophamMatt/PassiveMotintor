@@ -1237,6 +1237,11 @@ what should I be watching* — and is useful **on its own, before anyone generat
   browser tests.
 - The fixed ticker used to cover the bottom of the sticky sidebar (theme button included);
   `.app:has(.ticker:not(.ticker-hidden)) .sidebar` now pads it clear while the ticker shows.
+- **"What played" (🕘 beside ⚙, 2026-12-29):** what set off each sound, newest first. Every event
+  carries a `title` + page `path`; `onEvents` writes the log where it decides the sound, into the
+  `sound-log` store (sessionStorage: per tab, survives a reload, last 50). Less urgent items from the
+  same tick are listed as "Also new"; a sound the browser blocked, or at volume 0, says so. ▶ / volume /
+  switch-on test sounds are not logged. Collector error TEXT is never sent (public pages).
 - Not done: road closures (they churn too often to chime on). Tests: `tests/test_sound_alerts.py`.
 
 ## Console layout, wall display + colour schemes (built 2026-09-24)
@@ -1323,6 +1328,14 @@ what should I be watching* — and is useful **on its own, before anyone generat
   (▶ Resume rotation). Tiles: fire incidents, areas, the three FIRE-related warning levels (never
   summed), burnt area (ha), areas growing in the window. Options (rotation, statewide in rotation,
   link distance 2/5/10/20 km, change window 1–24 h) and layer chips persist per browser.
+- **Priority + skip quiet (2026-12-29):** above the area list, per browser. `fire_wall.rotation()`
+  returns (in rotation, out of it): Severity (default) / Warnings only (areas with an Advice, Watch and
+  Act or Emergency Warning) / Largest (burnt ha) / Latest update. "Skip areas with no update for 6 h"
+  (`QUIET_HOURS`, off by default) uses `OperationArea.updated_at` = newest feed `updated`/`created` of its
+  fires, warnings and burn areas, or shape change (attached context does not count; undated = never
+  quiet). Watch and Act / Emergency Warning areas are never skipped (`NEVER_QUIET`, user decision: they
+  can go 12 h between updates while in force); quiet Advice areas are. Parked areas are
+  dimmed at the end of the list, can be pinned, and still take over. The list has no cap any more.
 - **CFA pager summary (2026-12-22):** under the area list, F-number / call type / escalation for every
   job paged in the last 24 h (`pager_data.jobs`; all call types, escalated first). Off by default;
   Options "Show CFA pager summary" shows it, per browser. Hidden runs no query. The test run never shows real jobs.

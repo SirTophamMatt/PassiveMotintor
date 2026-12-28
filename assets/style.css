@@ -108,6 +108,23 @@ html, body { height: 100%; }
     cursor: pointer;
 }
 .sound-play:hover { border-color: var(--accent); color: var(--accent); }
+/* "What played": wider than the settings, because it holds sentences. */
+.sound-panel.sound-log-panel { width: 320px; max-width: calc(100vw - 32px); }
+.sound-log-list { max-height: min(50vh, 420px); overflow-y: auto; }
+.sound-log-empty { color: var(--muted); padding: 6px 0; }
+.sound-log-entry { padding: 6px 0 6px 9px; margin: 6px 0; border-left: 3px solid var(--border); }
+.sound-log-emergency { border-left-color: #d62728; }
+.sound-log-escalation { border-left-color: #ff7f0e; }
+.sound-log-advice { border-left-color: #e6c700; }
+.sound-log-pager { border-left-color: var(--accent); }
+.sound-log-head { display: flex; justify-content: space-between; gap: 8px; }
+.sound-log-kind { font-weight: 700; }
+.sound-log-time { color: var(--muted); }
+.sound-log-item { display: block; color: var(--text); text-decoration: none; margin-top: 3px;
+    overflow-wrap: anywhere; }
+a.sound-log-item:hover { color: var(--accent); }
+.sound-log-item.sound-log-also, .sound-log-unheard { color: var(--muted); }
+.sound-log-unheard { margin-top: 3px; font-style: italic; }
 .sound-btn.sound-on { border-color: var(--accent); color: var(--accent); }
 html.wd-audio-locked .sound-btn.sound-on::after {
     content: "Click anywhere to activate";
@@ -826,7 +843,7 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .app.layout-console .sidebar { display: none; }
 .console-topbar {
     height: 56px; display: flex; align-items: center; gap: 22px;
-    padding: 0 400px 0 20px;   /* right: room for the docked controls */
+    padding: 0 446px 0 20px;   /* right: room for the docked controls */
     background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
 }
 .console-brand { display: flex; align-items: center; }
@@ -949,6 +966,7 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
     top: auto; left: auto; right: 40px; bottom: 30px; width: auto;
     flex-direction: row; opacity: 0.35; transition: opacity 0.2s;
 }
+.app.wall-mode .shell-controls:has(.sound-panel:not(.sound-panel-hidden)),
 .app.wall-mode .shell-controls:hover, .app.wall-mode .shell-controls:focus-within { opacity: 1; }
 .app.wall-mode:has(.ticker:not(.ticker-hidden)) .shell-controls { bottom: 52px; }
 .app.wall-mode .sound-panel { left: auto; right: 0; top: auto; bottom: calc(100% + 8px); }
@@ -1218,6 +1236,21 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .fiw-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fiw-side-head .wall-panel-title { margin: 0; }
 .fiw-resume { margin: 0; font-size: 13px; padding: 4px 10px; }
+.fiw-priority { display: flex; flex-wrap: wrap; gap: 6px; }
+.fiw-priority label.dash-options-list-option {
+    cursor: pointer; font-size: 13px; padding: 4px 10px; margin: 0; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted);
+}
+.fiw-priority label.dash-options-list-option * { color: inherit; }
+.fiw-priority label.dash-options-list-option:has(input:checked) {
+    border-color: var(--accent); color: var(--text); font-weight: 700;
+}
+.fiw-priority label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fiw-priority input { position: absolute; opacity: 0; pointer-events: none; }
+.fiw-order { font-size: 13px; }
+.fiw-parked-head { font-size: 13px; font-weight: 700; color: var(--muted); padding: 8px 2px 0; }
+.fiw-card-parked { opacity: 0.6; }
+.fiw-card-parked:hover, .fiw-card-parked.fiw-card-on { opacity: 1; }
 .fiw-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .fiw-card {
     cursor: pointer; padding: 8px 12px; border-radius: 10px; background: var(--bg-panel);

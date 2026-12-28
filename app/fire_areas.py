@@ -571,6 +571,7 @@ class Member:
     geom: object = None       # metric shapely geometry (polygon or point)
     new_at: datetime = None   # burn areas: first published inside the window
     linked: bool = False      # burn areas: an admin linked it to its fire
+    updated: datetime = None  # when the feed last updated it
 
 
 @dataclass
@@ -583,6 +584,9 @@ class OperationArea:
     grown_ha: float = 0.0     # inside the window
     reduced_ha: float = 0.0
     step_at: datetime = None  # newest shape change in the area
+    # Newest update to its fires, warnings or burn areas (None = never dated).
+    # Context (a tree down nearby) does not count: it is not news of the fire.
+    updated_at: datetime = None
     # Fires whose growth is only known from their REPORTED size:
     # [(member, SizeChange)], shown as "10 → 27 ha reported".
     reported: list = field(default_factory=list)
@@ -656,7 +660,9 @@ def _member(row, kind, role, fire_related):
         longitude=float(lon) if located else None,
         level=kind if role == "warning" else None,
         status=_text(row.get("status")) or None, size=_text(row.get("size")) or None,
-        fire_related=fire_related, geom=geom)
+        fire_related=fire_related, geom=geom,
+        updated=max((d for d in (_dt(row.get("updated")), _dt(row.get("created")))
+                     if d is not None), default=_dt(row.get("first_seen"))))
 
 
 def members_from(incidents, burn_areas=None, changes=None, now=None,
@@ -957,6 +963,10 @@ def _area(members, changes, sizes=None, link=None):
             area.reduced_ha += ch.reduced_ha
         if ch.step_at and (area.step_at is None or ch.step_at > area.step_at):
             area.step_at = ch.step_at
+
+    dates = [d for m in members if m.role != "other" for d in (m.updated, m.new_at)]
+    area.updated_at = max((d for d in dates + [area.step_at] if d is not None),
+                          default=None)
 
     # Name: the largest fire, else the first fire, else the worst warning.
     def size(m):

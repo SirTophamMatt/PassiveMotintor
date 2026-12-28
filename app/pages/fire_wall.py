@@ -52,7 +52,15 @@ STATE_VIEW = ({"lat": -36.9, "lon": 145.3}, 6.0)
 PULSE_SECONDS = 10 * 60
 TAKEOVER_SECONDS = 45
 FLASH_SECONDS = 15 * 60
-AREAS_LISTED = 12
+# What the rotation goes through, and in what order (Priority, in the side panel).
+PRIORITIES = [("severity", "Severity"), ("warnings", "Warnings only"),
+              ("size", "Largest"), ("recent", "Latest update")]
+DEFAULT_PRIORITY = "severity"
+# "Skip quiet areas" drops an area from the rotation after this long without an
+# update to its fires, warnings or burn areas — unless it is under one of these
+# warnings, which can go 12 h between updates while still in force.
+QUIET_HOURS = 6
+NEVER_QUIET = ("Emergency Warning", "Watch and Act")
 MEMBERS_LISTED = 7
 # CFA pager summary (side panel): jobs paged in the last PAGER_HOURS.
 PAGER_HOURS = 24
@@ -127,16 +135,44 @@ def hot_flash(flashes, areas, now):
     return None, None
 
 
-def choose_focus(keys, tick, statewide, pin=None, takeover=None):
+def is_quiet(area, now):
+    """No update for QUIET_HOURS, and no Watch and Act / Emergency Warning. An
+    area with no date at all is not quiet: unknown is not a reason to stop
+    showing a fire."""
+    return (area.level not in NEVER_QUIET and area.updated_at is not None
+            and now - area.updated_at >= timedelta(hours=QUIET_HOURS))
+
+
+def rotation(areas, priority=DEFAULT_PRIORITY, skip_quiet=False, now=None):
+    """(in rotation, out of it), each in the priority's order. `areas` arrives
+    most severe first, which is the order of "severity" and "warnings" and
+    breaks ties in the others. Nothing is ever dropped: an area out of the
+    rotation is still listed, can be pinned, and still takes the map over."""
+    now = now or datetime.now()
+    ordered = list(areas or [])
+    if priority == "size":
+        ordered.sort(key=lambda a: -a.area_ha)
+    elif priority == "recent":
+        ordered.sort(key=lambda a: a.updated_at or datetime.min, reverse=True)
+    active, parked = [], []
+    for area in ordered:
+        out = ((priority == "warnings" and area.level is None)
+               or (skip_quiet and is_quiet(area, now)))
+        (parked if out else active).append(area)
+    return active, parked
+
+
+def choose_focus(keys, tick, statewide, pin=None, takeover=None, pinnable=None):
     """Which area the map shows. Returns (key or None for the whole state,
-    page, pages, mode) — mode is takeover | pinned | rotate."""
+    page, pages, mode) — mode is takeover | pinned | rotate. `pinnable` is
+    every key a pin may name when that is more than the rotation's `keys`."""
     seq = ([None] if statewide or not keys else []) + list(keys)
     pages = len(seq)
     if takeover is not None:
         return takeover, None, pages, "takeover"
     if pin == STATE_KEY:
         return None, None, pages, "pinned"
-    if pin is not None and pin in keys:
+    if pin is not None and pin in (keys if pinnable is None else pinnable):
         return pin, None, pages, "pinned"
     page = (tick or 0) % pages
     return seq[page], page, pages, "rotate"
@@ -300,6 +336,21 @@ def layout(test=False):
                                 className="btn fiw-resume",
                                 style={"display": "none"}),
                 ], className="fiw-side-head"),
+                html.Div([
+                    dcc.RadioItems(id="fiw-priority",
+                                   options=[{"label": label, "value": value}
+                                            for value, label in PRIORITIES],
+                                   value=DEFAULT_PRIORITY, inline=True,
+                                   className="fiw-priority",
+                                   persistence=True, persistence_type="local"),
+                    dcc.Checklist(id="fiw-skip-quiet",
+                                  options=[{"label": f" Skip areas with no update for "
+                                                     f"{QUIET_HOURS} h", "value": "skip"}],
+                                  value=[], className="display-options",
+                                  persistence=True, persistence_type="local"),
+                ], className="fiw-order",
+                    title="Watch and Act and Emergency Warning areas are never "
+                          "skipped"),
                 html.Div(id="fiw-list", className="fiw-list"),
                 html.Div(id="fiw-cfa", className="fiw-cfa",
                          style={"display": "none"}),
@@ -481,8 +532,20 @@ def _member_row(m):
     ], className="fiw-member")
 
 
-def focus_card(area, snap, mode, now):
-    """The card over the map for the area in focus (or the state view)."""
+def _updated_text(area, now):
+    if area.updated_at is None:
+        return "update time unknown"
+    mins = max(0, int((now - area.updated_at).total_seconds() // 60))
+    if mins < 60:
+        return f"updated {mins} min ago"
+    if mins < 48 * 60:
+        return f"updated {mins // 60} h ago"
+    return f"updated {mins // (24 * 60)} days ago"
+
+
+def focus_card(area, snap, mode, now, rotating=None):
+    """The card over the map for the area in focus (or the state view).
+    `rotating` is how many areas are in the rotation, said when it is not all."""
     window = snap.get("window_hours")
     if area is None:
         areas = snap.get("areas") or []
@@ -494,6 +557,8 @@ def focus_card(area, snap, mode, now):
         else:
             text = (f"{len(areas)} area{'s' if len(areas) != 1 else ''} of "
                     "operation across the state")
+            if rotating is not None and rotating < len(areas):
+                text += f" · {rotating or 'none'} in the rotation"
         return html.Div([
             html.Div([html.Span("Whole state", className="fiw-focus-name"),
                       html.Span("PINNED" if mode == "pinned" else None,
@@ -510,7 +575,8 @@ def focus_card(area, snap, mode, now):
                   _level_badge(area.level),
                   html.Span(tag, className="fiw-tag") if tag else None],
                  className="fiw-focus-head"),
-        html.Div(_counts_line(area), className="fiw-focus-counts"),
+        html.Div(f"{_counts_line(area)} · {_updated_text(area, now)}",
+                 className="fiw-focus-counts"),
         _change_line(area, window, now),
         _reported_line(area, now),
         html.Div([_member_row(m) for m in shown]
@@ -519,12 +585,16 @@ def focus_card(area, snap, mode, now):
     ])
 
 
-def area_list(snap, flashes):
-    """Every area as a clickable card. The card in focus is highlighted in the
+def area_list(snap, flashes, priority=DEFAULT_PRIORITY, skip_quiet=False, now=None):
+    """Every area as a clickable card, in rotation order, then the ones out of
+    the rotation under their own heading. The card in focus is highlighted in the
     browser (`HIGHLIGHT_JS`), NOT here: making this list depend on the focus
     would close a loop (list -> pin -> focus -> list) that Dash resolves by
     holding updates until the next interval tick — clicks took 5-10 s."""
     areas = snap.get("areas") or []
+    now = now or datetime.now()
+    active, parked = rotation(areas, priority, skip_quiet, now)
+    parked_keys = {a.key for a in parked}
     flashed = {fire_areas.area_for_member(areas, f["member"]).key
                for f in (flashes or [])
                if fire_areas.area_for_member(areas, f["member"]) is not None}
@@ -535,7 +605,11 @@ def area_list(snap, flashes):
                  className="muted fiw-card-meta"),
     ], id={"type": "fiw-area", "key": STATE_KEY}, n_clicks=0,
         className="fiw-card", **{"data-key": STATE_KEY})]
-    for area in areas[:AREAS_LISTED]:
+    for area in active + parked:
+        if parked and area is parked[0]:
+            cards.append(html.Div(f"Out of the rotation ({len(parked)})",
+                                  className="fiw-parked-head"))
+        out = " fiw-card-parked" if area.key in parked_keys else ""
         level = LEVEL_KEYS.get(area.level, "none")
         change = []
         if area.grown_ha:
@@ -551,14 +625,12 @@ def area_list(snap, flashes):
                       html.Span("NEW", className="fw-badge")
                       if area.key in flashed else None],
                      className="fiw-card-head"),
-            html.Div(_counts_line(area), className="muted fiw-card-meta"),
+            html.Div(f"{_counts_line(area)} · {_updated_text(area, now)}",
+                     className="muted fiw-card-meta"),
             html.Div(change, className="fiw-card-change") if change else None,
         ], id={"type": "fiw-area", "key": area.key}, n_clicks=0,
             title="Pin the map on this area",
-            className=f"fiw-card fiw-card-{level}", **{"data-key": area.key}))
-    if len(areas) > AREAS_LISTED:
-        cards.append(html.Div(f"+{len(areas) - AREAS_LISTED} more — they stay in "
-                              "the rotation", className="muted fiw-more"))
+            className=f"fiw-card fiw-card-{level}{out}", **{"data-key": area.key}))
     return cards
 
 
@@ -805,6 +877,16 @@ def register_callbacks(app):
     def rotate_speed(secs):
         return (secs if secs in ROTATE_CHOICES else DEFAULT_ROTATE) * 1000
 
+    # A new priority starts from its first area, not wherever the count was:
+    # view 0 is the whole state when that is in the rotation.
+    app.clientside_callback(
+        "function(_p, _s, state) { return (state || []).length ? 1 : 0; }",
+        Output("fiw-rotate", "n_intervals"),
+        Input("fiw-priority", "value"),
+        Input("fiw-skip-quiet", "value"),
+        State("fiw-statewide", "value"),
+        prevent_initial_call=True)
+
     @app.callback(
         Output("fiw-pin", "data"),
         Input({"type": "fiw-area", "key": ALL}, "n_clicks"),
@@ -839,17 +921,21 @@ def register_callbacks(app):
         Input("fiw-window", "value"),
         Input("fiw-map-style", "value"),
         Input("theme-store", "data"),
+        Input("fiw-priority", "value"),
+        Input("fiw-skip-quiet", "value"),
         State("fiw-test", "data"))
     def render(tick, _refresh, flashes, pinned, layers, statewide, link_km,
-               window, map_mode, dark, test):
+               window, map_mode, dark, priority, skip_quiet, test):
         snap = snapshot(link_km, window, test)
         areas = snap.get("areas") or []
         now_ts, now = time.time(), datetime.now()
         flash, flash_area = hot_flash(flashes, areas, now_ts)
-        keys = [a.key for a in areas]
+        active, _ = rotation(areas, priority, "skip" in (skip_quiet or []), now)
+        keys = [a.key for a in active]
         focus_key, page, pages, mode = choose_focus(
             keys, tick, bool(statewide and "state" in statewide), pinned,
-            flash_area.key if flash_area is not None else None)
+            flash_area.key if flash_area is not None else None,
+            pinnable=[a.key for a in areas])
         focus = next((a for a in areas if a.key == focus_key), None)
         try:
             fig = map_figure(snap, focus, layers, bool(dark), now,
@@ -869,7 +955,7 @@ def register_callbacks(app):
         elif pages > 1:
             dots.append(html.Span(f"View {page + 1} of {pages}", className="wall-next"))
         resume = {"display": "inline-block" if mode == "pinned" else "none"}
-        return (fig, focus_card(focus, snap, mode, now),
+        return (fig, focus_card(focus, snap, mode, now, len(active)),
                 focus_key or STATE_KEY, dots, text, banner_cls, resume)
 
     @app.callback(
@@ -878,9 +964,12 @@ def register_callbacks(app):
         Input("fiw-flash", "data"),
         Input("fiw-link-km", "value"),
         Input("fiw-window", "value"),
+        Input("fiw-priority", "value"),
+        Input("fiw-skip-quiet", "value"),
         State("fiw-test", "data"))
-    def refresh_list(_, flashes, link_km, window, test):
-        return area_list(snapshot(link_km, window, test), flashes)
+    def refresh_list(_, flashes, link_km, window, priority, skip_quiet, test):
+        return area_list(snapshot(link_km, window, test), flashes, priority,
+                         "skip" in (skip_quiet or []))
 
     # On its own so the toggle never redraws the map; hidden runs no query.
     @app.callback(

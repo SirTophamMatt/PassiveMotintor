@@ -122,3 +122,28 @@ def test_every_category_is_a_real_sound_in_the_js_engine():
     js_sounds = set(re.findall(r"^\s{8}(\w+): function", block, re.M))
     categories = {value for value, _ in sound_alerts.CATEGORIES}
     assert categories == js_sounds
+
+
+def test_events_say_what_they_are_and_where(db):
+    database.execute(
+        "INSERT INTO fire_incidents (source_id, feed_type, warning_level, event, "
+        "location, resolved) VALUES ('a', 'warning', 'Watch and Act', 'Bushfire', "
+        "'Bright', 0), ('b', 'warning', 'Advice', NULL, NULL, 0)")
+    database.execute(
+        "INSERT INTO pager_messages (msg_hash, received_at, message, is_escalation) "
+        "VALUES ('h1', '2026-09-24 10:00:00', ?, 1)", ["MAKE TANKERS 5 " * 40])
+    ev = {e["entity"]: e for e in sound_alerts.current_events()}
+    assert ev["vic:a"]["title"] == "Watch and Act — Bright (Bushfire)"
+    assert ev["vic:a"]["path"] == "/fire"
+    assert ev["vic:b"]["title"] == "Advice — location not given"
+    (pager,) = [e for k, e in ev.items() if k.startswith("pager:")]
+    assert pager["title"].startswith("CFA pager: MAKE TANKERS 5")
+    assert len(pager["title"]) <= sound_alerts.TITLE_CHARS
+
+
+def test_collector_error_text_is_not_sent_to_the_public_page(db, monkeypatch):
+    from app.collector import manager
+    monkeypatch.setattr(manager, "status", lambda: {
+        "fire": {"last_error": "C:/secret/path token=abc"}})
+    (ev,) = sound_alerts.current_events()
+    assert "fire" in ev["title"] and "secret" not in str(ev)

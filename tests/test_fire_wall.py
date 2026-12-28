@@ -572,7 +572,9 @@ def test_a_direct_callback_post_cannot_get_simulated_data():
     inputs = [{"id": "fiw-interval", "property": "n_intervals", "value": 1},
               {"id": "fiw-flash", "property": "data", "value": None},
               {"id": "fiw-link-km", "property": "value", "value": 5},
-              {"id": "fiw-window", "property": "value", "value": 6}]
+              {"id": "fiw-window", "property": "value", "value": 6},
+              {"id": "fiw-priority", "property": "value", "value": "severity"},
+              {"id": "fiw-skip-quiet", "property": "value", "value": []}]
     r = client.post("/_dash-update-component", json={
         "output": "fiw-list.children", "outputs": outputs[0], "inputs": inputs,
         "state": [{"id": "fiw-test", "property": "data", "value": True}],
@@ -869,3 +871,79 @@ def test_pager_summary_is_hidden_by_default():
     toggle = page[page.index("id='fiw-cfa-toggle'") - 200:][:400]
     assert "value=[]" in toggle
     assert "id='fiw-cfa', className='fiw-cfa', style={'display': 'none'}" in page
+
+
+# --------------------------------------------------------------------------- #
+# Rotation priority and skipping quiet areas
+# --------------------------------------------------------------------------- #
+def _op(key, level=None, ha=0.0, hours_ago=None):
+    return fa.OperationArea(
+        key=key, name=key, level=level, area_ha=ha,
+        updated_at=None if hours_ago is None else NOW - timedelta(hours=hours_ago))
+
+
+# As build_areas sorts them: most severe first.
+OPS = [_op("emergency", "Emergency Warning", 50, 8), _op("advice", "Advice", 5, 1),
+       _op("big", None, 900, 7), _op("fresh", None, 0, 0.1), _op("undated", None, 10)]
+
+
+def _keys(areas):
+    return [a.key for a in areas]
+
+
+@pytest.mark.parametrize("priority, active, parked", [
+    ("severity", ["emergency", "advice", "big", "fresh", "undated"], []),
+    ("warnings", ["emergency", "advice"], ["big", "fresh", "undated"]),
+    ("size", ["big", "emergency", "undated", "advice", "fresh"], []),
+    ("recent", ["fresh", "advice", "big", "emergency", "undated"], []),
+])
+def test_rotation_priorities(priority, active, parked):
+    got = fiw.rotation(OPS, priority, False, NOW)
+    assert (_keys(got[0]), _keys(got[1])) == (active, parked)
+
+
+def test_skip_quiet_parks_areas_without_an_update_for_six_hours():
+    active, parked = fiw.rotation(OPS, "severity", True, NOW)
+    assert _keys(parked) == ["big"]
+    assert "undated" in _keys(active)           # unknown is not quiet
+    active, parked = fiw.rotation(OPS, "warnings", True, NOW)
+    assert _keys(active) == ["emergency", "advice"] and len(parked) == 3
+    at_limit = [_op("x", hours_ago=fiw.QUIET_HOURS)]
+    assert _keys(fiw.rotation(at_limit, "severity", True, NOW)[1]) == ["x"]
+
+
+@pytest.mark.parametrize("level, quiet", [
+    ("Emergency Warning", False), ("Watch and Act", False), ("Advice", True), (None, True)])
+def test_serious_warnings_are_never_skipped(level, quiet):
+    assert fiw.is_quiet(_op("x", level, hours_ago=30), NOW) is quiet
+
+
+def test_a_parked_area_can_still_be_pinned_and_take_over():
+    assert fiw.choose_focus(["a"], 0, True, "b", pinnable=["a", "b"])[0] == "b"
+    assert fiw.choose_focus(["a"], 1, True, "gone", pinnable=["a", "b"])[0] == "a"
+    assert fiw.choose_focus(["a"], 0, True, None, "b", pinnable=["a", "b"])[0] == "b"
+    assert fiw.choose_focus([], 3, False, None, pinnable=["b"]) == (None, 0, 1, "rotate")
+
+
+def test_every_area_stays_listed_with_parked_ones_last():
+    many = OPS + [_op(f"extra{i}", hours_ago=1) for i in range(20)]
+    cards = fiw.area_list({"areas": many}, [], "severity", True, NOW)
+    keys = [getattr(c, "data-key") for c in cards if hasattr(c, "data-key")]
+    assert sorted(keys) == sorted([fiw.STATE_KEY] + _keys(many))
+    assert keys[-1] == "big"
+    assert "Out of the rotation (1)" in str(cards)
+
+
+def test_area_updated_at_is_its_fires_and_warnings_not_nearby_context():
+    def dated(sid, hours, **kw):
+        put(sid, **kw)
+        database.execute("UPDATE fire_incidents SET updated = ? WHERE source_id = ?",
+                         [_stamp(NOW - timedelta(hours=hours)), sid])
+    dated("fire", 9, created=NOW - timedelta(hours=20))
+    dated("tree", 0, category="Tree Down", lat=-37.01)
+    (area,) = _areas()["areas"]
+    assert area.updated_at == NOW - timedelta(hours=9)
+    dated("warn", 2, category="Advice", feed_type="warning", level="Advice",
+          event="Bushfire")
+    (area,) = _areas()["areas"]
+    assert area.updated_at == NOW - timedelta(hours=2)
