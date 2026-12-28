@@ -16,7 +16,8 @@ from app.config import BASE_DIR, BUNDLE_DIR
 from app.pages import (admin, analytics as analytics_page,
                        briefing as briefing_page, feed, fire, flood,
                        fire_wall, flood_wall, news_wall, storm_wall,
-                       fdr as fdr_page, importer_page, intel, opsum as opsum_page,
+                       fdr as fdr_page, importer_page, incidents, intel,
+                       opsum as opsum_page,
                        map_key, overview,
                        pager as pager_page,
                        power,
@@ -49,6 +50,8 @@ PUBLIC_PAGES = [
     # Newsroom-style wall: BREAKING / UPDATE! takeovers from the Intelligence Feed.
     (shell.NEWS_WALL_PATH, "Newsroom", news_wall),
     ("/map", "Unified Map", unified_page),
+    # Every incident on record; significant ones have their own replay.
+    (incidents.PATH, "Incidents", incidents),
     # After the live map: same layers, same renderers, moved back in time.
     ("/replay", "Event Replay", replay_page),
     ("/flood", "Flood Monitor", flood),

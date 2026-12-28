@@ -21,6 +21,7 @@ apart visually.
 """
 import logging
 from datetime import timedelta
+from urllib.parse import parse_qs
 
 import flask
 from dash import ALL, Input, Output, State, ctx, dcc, html
@@ -40,6 +41,9 @@ STEP_MINUTES = 5
 PLAY_MINUTES_PER_TICK = 5
 TICK_MS = 1000
 SPEEDS = [1, 2, 4]
+
+# Opening zoom for a significant event: its fire and the towns around it.
+INCIDENT_ZOOM = 10
 
 SEVERITY_COLOUR = {3: "#d62728", 2: "#ff7f0e", 1: "#e6c700", 0: "#5b8def"}
 
@@ -89,9 +93,11 @@ def layout():
                              options=[{"label": label, "value": value}
                                       for label, value in
                                       replay_data.event_options()]),
+                dcc.Link("Replay one incident: mark it on the Incidents page",
+                         href="/incidents", className="map-key-link"),
                 html.Div(id="replay-event-meta", className="muted",
                          style={"marginTop": "8px", "fontSize": "12px"}),
-            ], className="panel"),
+            ], className="panel link-filters"),
             html.Div([
                 html.H4("Layers"),
                 dcc.Checklist(id="replay-layers", options=LAYER_OPTIONS,
@@ -232,6 +238,29 @@ def _export_links(tag_id):
     return base, base + "?download=1", {"marginRight": "6px"}, {}
 
 
+def _event_from_search(search):
+    """The event id in '?event=12' (the Incidents page's Replay link), or None."""
+    value = parse_qs((search or "").lstrip("?")).get("event", [""])[0]
+    return int(value) if value.isdecimal() and value.isascii() else None
+
+
+def _view(window):
+    """Where the map opens: on the incident for a significant event, else the
+    whole state."""
+    if not window["focus"]:
+        return {"uirevision": "replay-map"}
+    lat, lon = window["focus"]
+    return {"center": {"lat": lat, "lon": lon}, "zoom": INCIDENT_ZOOM,
+            "uirevision": "replay-map-%s" % window["id"]}
+
+
+def _focus_key(window):
+    """assets/graph_calm.js moves the map when this changes and otherwise keeps
+    the viewer's own pan and zoom: so choosing another event moves it, and
+    playing one never does."""
+    return "incident-%s" % window["id"] if window["focus"] else "state"
+
+
 def register_callbacks(app):
     @app.server.route("%s/<int:tag_id>" % EXPORT_ROUTE)
     def replay_export_file(tag_id):
@@ -260,6 +289,15 @@ def register_callbacks(app):
         return flask.Response(
             replay_export.diagnose(tag_id, flask.request.args.get("at")),
             mimetype="text/plain")
+
+    @app.callback(
+        Output("replay-event", "value"),
+        Input("url", "search"),
+        State("url", "pathname"))
+    def open_linked_event(search, pathname):
+        from dash import no_update
+        event = _event_from_search(search) if pathname == "/replay" else None
+        return no_update if event is None else event
 
     @app.callback(
         Output("replay-open-player", "href"),
@@ -402,10 +440,11 @@ def register_callbacks(app):
         kpis = [ui.kpi_card(k["label"], k["value"])
                 for k in replay_data.historical_kpis(selected)]
         on, source = split_warnings(layers, replay_data.frame_source(selected))
-        figure = unified.map_figure(on, dark, source=source, uirevision="replay-map")
+        figure = unified.map_figure(on, dark, source=source, **_view(window))
         # A legend click lasted only until the next step and left the areas
         # drawn; the Layers checkboxes hold.
-        figure.update_layout(legend=dict(itemclick=False, itemdoubleclick=False))
+        figure.update_layout(legend=dict(itemclick=False, itemdoubleclick=False),
+                             meta={"wdFocus": _focus_key(window)})
         entries = replay_data.timeline(window["start"], window["end"])
         position = "%s into the event · %s of %s" % (
             replay_data.format_duration(selected - window["start"]),

@@ -530,8 +530,10 @@ function kpis(t, s) {
 var mapEl = $("map");
 var dark = !(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
 // Opening view: framed on where this event happened (flooded gauges,
-// warnings, weather roads), falling back to the whole state.
+// warnings, weather roads), falling back to the whole state. A significant
+// event opens on its own incident.
 var HOME = (function () {
+  if (D.meta.focus) return {center: {lat: D.meta.focus[0], lon: D.meta.focus[1]}, zoom: 10};
   var la = [], lo = [];
   D.gauges.forEach(function (g) { if (g.r && g.lat != null) { la.push(g.lat); lo.push(g.lon); } });
   D.fire.concat(D.roads).forEach(function (e) { e.s.forEach(function (r) {

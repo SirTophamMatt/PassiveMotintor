@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
-from app import database, history, intel_feed, tags
+from app import database, history, incident_events, intel_feed, tags
 from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
 from app.modules.weather import data as weather_data
@@ -90,7 +90,10 @@ def event_window(tag_id):
         end = start
     return {"id": tag["id"], "name": tag["name"], "start": start, "end": end,
             "ongoing": ongoing, "duration": end - start,
-            "notes": tag.get("notes")}
+            "notes": tag.get("notes"),
+            # (lat, lon) of a significant event's incident; None = statewide.
+            "focus": (incident_events.location(tag["incident_id"])
+                      if tag.get("incident_id") else None)}
 
 
 def format_duration(delta):

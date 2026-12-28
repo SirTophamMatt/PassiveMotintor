@@ -6,7 +6,9 @@ collection-time label; it is a tag — a name plus a start/end datetime — that
 selects a slice of the flood and power data by timestamp. Tags are used to
 filter the Flood view and to scope exports and reports.
 
-An open-ended tag (end_ts NULL) means "ongoing"; its range extends to now.
+An open-ended tag (end_ts NULL) means "ongoing"; its range extends to now. A tag
+made from an incident (`incident_id`, see app.incident_events) has its end filled
+in here when that incident closes, so every reader sees the same window.
 """
 import logging
 from datetime import datetime
@@ -25,17 +27,29 @@ def _now_str():
 def list_tags():
     """All tags, most recent first, as a list of dicts."""
     df = database.read_df(
-        "SELECT id, name, start_ts, end_ts, notes, created_at "
+        "SELECT id, name, start_ts, end_ts, notes, created_at, incident_id "
         "FROM event_tags ORDER BY start_ts DESC, id DESC")
-    return [_clean(r) for r in df.to_dict("records")]
+    return _with_finish([_clean(r) for r in df.to_dict("records")])
 
 
 def get_tag(tag_id):
     df = database.read_df("SELECT * FROM event_tags WHERE id = ?", [tag_id])
-    return None if df.empty else _clean(df.iloc[0].to_dict())
+    return None if df.empty else _with_finish([_clean(df.iloc[0].to_dict())])[0]
 
 
-def create_tag(name, start_ts, end_ts=None, notes=None):
+def _with_finish(rows):
+    """Fill in the end of each open-ended incident tag whose incident is over."""
+    waiting = [r for r in rows if r.get("incident_id") and not r.get("end_ts")]
+    if waiting:
+        from app import incident_events
+        ends = incident_events.finishes([r["incident_id"] for r in waiting])
+        for r in waiting:
+            end = ends.get(str(r["incident_id"]))
+            r["end_ts"] = max(end, r["start_ts"]) if end else None
+    return rows
+
+
+def create_tag(name, start_ts, end_ts=None, notes=None, incident_id=None):
     """Create a tag. start_ts/end_ts are 'YYYY-MM-DD HH:MM:SS' strings (or
     date-only 'YYYY-MM-DD', normalised to whole-day bounds)."""
     name = (name or "").strip()
@@ -50,6 +64,7 @@ def create_tag(name, start_ts, end_ts=None, notes=None):
     database.insert_rows("event_tags", [{
         "name": name, "start_ts": start_ts, "end_ts": end_ts,
         "notes": (notes or "").strip() or None, "created_at": _now_str(),
+        "incident_id": incident_id,
     }])
     log.info("Created tag '%s' (%s -> %s)", name, start_ts, end_ts or "ongoing")
 
