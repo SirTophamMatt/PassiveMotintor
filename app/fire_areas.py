@@ -574,6 +574,7 @@ class Member:
     new_at: datetime = None   # burn areas: first published inside the window
     linked: bool = False      # burn areas: an admin linked it to its fire
     updated: datetime = None  # when the feed last updated it
+    left_out: bool = False    # burn areas: an admin left it out of the hectares
 
 
 @dataclass
@@ -593,7 +594,8 @@ class OperationArea:
     # [(member, SizeChange)], shown as "10 → 27 ha reported".
     reported: list = field(default_factory=list)
     link: object = None       # incident_links.Link when an admin linked its fires
-    # Linked records whose size is NOT counted (the same fire reported again).
+    # Members whose size is NOT counted: repeat records of a linked fire, and
+    # burn areas an admin left out.
     uncounted: set = field(default_factory=set)
     center: dict = None
     zoom: float = 9.0
@@ -668,7 +670,7 @@ def _member(row, kind, role, fire_related):
 
 
 def members_from(incidents, burn_areas=None, changes=None, now=None,
-                 window_hours=DEFAULT_WINDOW_HOURS, links=None):
+                 window_hours=DEFAULT_WINDOW_HOURS, links=None, left_out=()):
     """Classify active VicEmergency rows (+ current burn-area features) into
     linkable members. Rows without any location are dropped — they cannot be
     placed in an area."""
@@ -711,6 +713,7 @@ def members_from(incidents, burn_areas=None, changes=None, now=None,
             # only joins an area a fire already made.
             m = _member(row, "Burn area", "burn", moving or fresh)
             m.linked = linked
+            m.left_out = m.id in left_out
             if fresh:
                 m.new_at = seen
             out.append(m)
@@ -935,6 +938,7 @@ def _area(members, changes, sizes=None, link=None):
             area.uncounted = {m.id for m in fires if not _is_mapped(m)} \
                 if mapped else set()
         measured = {k: v for k, v in measured.items() if k not in area.uncounted}
+    area.uncounted |= {m.id for m in burns if m.left_out}
     polys = [m.geom for m in burns if _is_mapped(m) and m.id not in footprints
              and m.id not in area.uncounted]
     area.area_ha = sum(measured.values())
@@ -1028,7 +1032,8 @@ def compute(now=None, link_km=DEFAULT_LINK_KM, window_hours=DEFAULT_WINDOW_HOURS
         ids = fire_ids + (burn["source_id"].tolist() if not burn.empty else [])
         changes = area_changes(ids, now, window_hours)
         sizes = size_changes(fire_ids, now, window_hours)
-        assemble(snap, incidents, burn, changes, sizes, _links())
+        assemble(snap, incidents, burn, changes, sizes, _links(),
+                 _left_out())
     except Exception as e:
         log.exception("Fire wall: areas of operation unavailable")
         snap.update(ok=False, error=str(e))
@@ -1045,14 +1050,23 @@ def _links():
         return {}
 
 
-def assemble(snap, incidents, burn, changes, sizes=None, links=None):
+def _left_out():
+    """Burn areas an admin left out of the hectares."""
+    try:
+        return incident_links.excluded_ids()
+    except Exception:
+        log.exception("Fire areas: burn areas left out are unavailable")
+        return set()
+
+
+def assemble(snap, incidents, burn, changes, sizes=None, links=None, left_out=()):
     """Fill a snapshot from rows + their area changes. Shared by the live
     snapshot and the simulated test run (`app.fire_demo`), so the test
     exercises exactly the linking the wall uses."""
     sizes = sizes or {}
     links = links or {}
     members = members_from(incidents, burn, changes, snap["at"],
-                           snap["window_hours"], links)
+                           snap["window_hours"], links, left_out)
     snap.update(incidents=incidents, burn=burn, changes=changes, sizes=sizes,
                 links=links, areas=build_areas(members, changes, snap["link_km"],
                                                sizes, links))
@@ -1099,7 +1113,7 @@ def events(snap):
             if m.id in done:               # a warning shared by two areas
                 continue
             done.add(m.id)
-            if m.id in area.uncounted:     # a repeat record of a linked fire
+            if m.id in area.uncounted:     # a repeat record, or left out
                 continue
             ch = snap["changes"].get(m.id)
             if m.role in ("fire", "burn") and ch and ch.step_at \

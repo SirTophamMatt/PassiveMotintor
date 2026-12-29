@@ -385,7 +385,8 @@ def burnt_tip(snap, fy=None):
                "Burn areas with no fire on them count when they were published or "
                "re-mapped in the last few hours, or lie close to a fire. This can "
                "include planned burns.",
-               "Fires and burn areas linked by an admin count as one incident."])]
+               "Fires and burn areas linked by an admin count as one incident.",
+               "Burn areas left out by an admin are drawn but not counted."])]
     if sized:
         rows = [f"{a.name}: {_ha(a.area_ha)}" for a in sized[:BURNT_TIP_AREAS]]
         rest = sized[BURNT_TIP_AREAS:]
@@ -521,7 +522,7 @@ def _member_row(m):
         detail = " · ".join(b for b in (m.status, m.size) if b) or "Fire"
     elif m.role == "burn":
         icon, colour = "■", BURNT_COLOUR
-        detail = "Burn area"
+        detail = "Burn area" + (" (not counted)" if m.left_out else "")
     else:
         icon, colour = "●", "#5b8def"
         detail = m.kind

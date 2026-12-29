@@ -727,11 +727,11 @@ def _fires_near(t0, t1):
     return df[[fire_kind_of(a, b)[0] for a, b in zip(df["category1"], df["category2"])]]
 
 
-def burn_areas_started(start, end):
+def burn_areas_started(start, end, skip=()):
     """One row per BURN whose first dated record falls in (start, end]: merged
     footprint hectares, record count, and planned / bushfire with the reason.
     Undated records (the feed gave no date, so only when we first saw them
-    is known) are left out and counted in `undated`."""
+    is known) are left out and counted in `undated`. Records in `skip` are ignored."""
     import shapely
     from app.fire_areas import metric_ha, polygons_only, to_metric
     cols = ["burn_id", "name", "dated", "last_dated", "records", "ha", "kind",
@@ -742,6 +742,8 @@ def burn_areas_started(start, end):
         "FROM fire_incidents WHERE feed_type = 'burn-area' "
         f"AND {_STARTED} > ? AND {_STARTED} <= ?",
         [look_back.strftime(TS), end.strftime(TS)])
+    if skip:
+        df = df[~df["source_id"].astype(str).isin(skip)]
     undated = 0
     if not df.empty:
         dated_mask = df["created"].map(lambda v: bool(_s(v)))
@@ -835,7 +837,8 @@ def fy_burnt(now=None):
     them counts whichever is larger, never both, and overlapping footprints
     count their ground once. Records linked as the same fire (`incident_links`)
     count once; fires linked as separate ones add up. A burn area linked to a
-    fire is that fire's, not a planned burn. Planned burns are kept apart."""
+    fire is that fire's, not a planned burn. Planned burns are kept apart, and
+    burn areas an admin left out count nowhere."""
     import shapely
     from app import incident_links
     from app.fire_areas import area_ha, metric_ha, parse_ha, polygons_only
@@ -866,7 +869,8 @@ def fy_burnt(now=None):
         if ha:
             fire_ha[key_of(sid)] = max(ha, fire_ha.get(key_of(sid), 0.0))
 
-    burns = burn_areas_started(period.start, now)
+    burns = burn_areas_started(period.start, now,
+                               skip=incident_links.excluded_ids())
     # Clusters: [burnt ground, {fire keys}], merged when they share a fire.
     clusters, planned_ha = [], 0.0
     for b in burns.to_dict("records"):

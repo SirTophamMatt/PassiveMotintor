@@ -1461,6 +1461,12 @@ what should I be watching* — and is useful **on its own, before anyone generat
   and the others (`OperationArea.uncounted`) add no size, growth or takeover; `sum` (a complex) adds
   them. In `same` a burn-area footprint near ANY record is that fire's own; in `sum` it belongs to the
   NEAREST fire, so it still measures one that has no reported size.
+- **Burn areas left out (2026-12-29)**, same Admin panel: a burn area (linked or not) can be left out
+  of the hectares, and counted again. Table `burn_area_exclusions`, `incident_links.exclude` / `include` /
+  `excluded_ids` (follows re-maps like a link). It is still drawn ("not counted" on its card), adds no
+  hectares, growth or takeover, and is out of the FY figure; `/stats` and `/map` are unchanged. Why:
+  Enfield's reported 2,078 ha covered two burn areas 2.1 km apart (966 + 1,099 ha), and the second sat
+  on its own unsized ESTA record, so it was added again.
 - **Burnt area tile:** hover / focus / tap shows `burnt_tip`, how the figure is made up plus the areas
   counted now. If the rule in `fire_areas._area` changes, change that text too.
 - **FY to date** (Options "Show financial year to date", per browser, off by default; off runs no
