@@ -1511,3 +1511,13 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .inc-pager { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
 .inc-pager .btn:disabled { opacity: 0.4; cursor: default; }
 .inc-message:not(:empty) { margin-top: 10px; font-weight: 600; }
+
+/* ---- Event Timeline (/timeline) ---- */
+.tl-lanes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; }
+.tl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 18px; }
+.tl-scroll { overflow-x: auto; }
+.tl-chart { min-width: 760px; }
+/* The marker's time is written under the chart; Dash 4's minutes box is noise. */
+.tl-slider input { display: none; }
+.kpi-row.tl-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 800px) { .kpi-row.tl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
