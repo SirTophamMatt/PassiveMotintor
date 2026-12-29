@@ -21,6 +21,8 @@ from app.pages import replay as replay_page
 log = logging.getLogger(__name__)
 
 PATH = "/timeline"
+# The event as one self-contained file (`app.timeline_export`), public like the page.
+EXPORT_ROUTE = "/timeline/export"
 REFRESH_MS = 120_000
 LIST_LIMIT = 12
 
@@ -77,8 +79,7 @@ def layout():
         html.Div([
             html.Div([
                 html.H4(id="tl-when", style={"margin": "0"}),
-                html.A("See this event on the map", id="tl-replay", href="/replay",
-                       className="map-key-link"),
+                html.Div(id="tl-links", className="tl-links"),
             ], className="tl-head"),
             html.Div(id="tl-knew", className="tl-knew"),
             html.Div(id="tl-counts", className="muted tl-counts"),
@@ -209,6 +210,14 @@ def _has_data(m, key):
     return bool(m[key])
 
 
+def lane_height(m, key):
+    if not _has_data(m, key):
+        return EMPTY_PX
+    if key in ("bom", "warnings", "gauges"):
+        return max(ROW_PX * len(_shown(m, key)[0]), EMPTY_PX)
+    return CHANGES_PX if key == "changes" else COLUMN_PX
+
+
 def figure(m, lanes, dark, minute):
     keys = [k for k in LANES if k in lanes]
     text, muted, accent = (("#e8eaed", "#a3abb5", "#4ea1ff") if dark
@@ -216,13 +225,7 @@ def figure(m, lanes, dark, minute):
     line, base = (("#2a3340", "#3b4655") if dark else ("#e1e5ea", "#b9c0c9"))
     track = "#1f2937" if dark else "#e9edf2"
 
-    def height(k):
-        if not _has_data(m, k):
-            return EMPTY_PX
-        if k in ("bom", "warnings", "gauges"):
-            return max(ROW_PX * len(_shown(m, k)[0]), EMPTY_PX)
-        return CHANGES_PX if k == "changes" else COLUMN_PX
-    heights = [height(k) for k in keys]
+    heights = [lane_height(m, k) for k in keys]
     plot = sum(heights) + GAP_PX * (len(keys) - 1)
     fig = make_subplots(rows=len(keys), cols=1, shared_xaxes=True, row_heights=heights,
                         vertical_spacing=GAP_PX / plot if len(keys) > 1 else 0)
@@ -348,7 +351,7 @@ def figure(m, lanes, dark, minute):
         name, sub = _title(m, key)
         top = fig.layout["yaxis" + ("" if row == 1 else str(row))].domain[1]
         notes.append(dict(
-            x=0, xref="paper", xanchor="left", xshift=-MARGIN_L + 4, y=top, yref="paper",
+            name=key, x=0, xref="paper", xanchor="left", xshift=-MARGIN_L + 4, y=top, yref="paper",
             yanchor="top", yshift=3, align="left", showarrow=False,
             text="<b>%s</b><br><span style='font-size:12px;color:%s'>%s</span>"
                  % (name, muted, sub), font=dict(size=14, color=text)))
@@ -531,7 +534,8 @@ def _changes(m, minute):
         className="replay-seek") for i, c in enumerate(reversed(entries))]
 
 
-def _meta(m):
+def meta_lines(m):
+    """What is on screen, then anything the reader must know about it."""
     first, last = m["start"], m["end"]
     if first.date() == last.date():
         dates = "%d %s" % (first.day, first.strftime("%B %Y"))
@@ -540,9 +544,22 @@ def _meta(m):
         dates = "%d%s to %d %s" % (
             first.day, "" if same else first.strftime(" %B" if first.year == last.year else " %B %Y"),
             last.day, last.strftime("%B %Y"))
-    return [html.Div("%s, %s%s. Every source on one clock, so cause and effect line up."
-                     % (m["name"], dates, " (ongoing)" if m["ongoing"] else ""))] + [
-        html.Div(note, style={"fontSize": "12px"}) for note in m["notes"]]
+    return ["%s, %s%s. Every source on one clock, so cause and effect line up."
+            % (m["name"], dates, " (ongoing)" if m["ongoing"] else "")] + m["notes"]
+
+
+def _meta(m):
+    first, *notes = meta_lines(m)
+    return [html.Div(first)] + [html.Div(n, style={"fontSize": "12px"}) for n in notes]
+
+
+def _links(m):
+    file = "%s/%d" % (EXPORT_ROUTE, m["id"])
+    return [html.A("See this event on the map", href="/replay?event=%d" % m["id"],
+                   className="map-key-link"),
+            html.A("Open as a web page", href=file, target="_blank",
+                   className="map-key-link"),
+            html.A("Download (.html)", href=file + "?download=1", className="map-key-link")]
 
 
 def next_minute(m, new_event, value, maximum):
@@ -556,6 +573,11 @@ def next_minute(m, new_event, value, maximum):
 
 
 def register_callbacks(app):
+    @app.server.route("%s/<int:tag_id>" % EXPORT_ROUTE)
+    def timeline_export_file(tag_id):
+        from app import timeline_export       # it renders with this module
+        return replay_page.file_response(timeline_export.export, tag_id, "Timeline")
+
     @app.callback(
         Output("tl-event", "value"),
         Input("url", "search"),
@@ -572,7 +594,7 @@ def register_callbacks(app):
         Output("tl-slider", "max"),
         Output("tl-slider", "value"),
         Output("tl-meta", "children"),
-        Output("tl-replay", "href"),
+        Output("tl-links", "children"),
         Input("tl-event", "value"),
         Input("tl-groups", "value"),
         Input("theme-store", "data"),
@@ -584,7 +606,7 @@ def register_callbacks(app):
         m = model.current(tag_id) if tag_id else None
         if m is None:
             text = "Event not found." if tag_id else "Select an event to begin."
-            return (_empty(dark, text), {"height": "260px"}, 1, 0, text, "/replay")
+            return (_empty(dark, text), {"height": "260px"}, 1, 0, text, [])
         if ctx.triggered_id == "tl-tick" and not m["ongoing"]:
             return (no_update,) * 6
         # maximum is 1 until an event has been drawn.
@@ -592,7 +614,7 @@ def register_callbacks(app):
                              value, maximum)
         fig = figure(m, lanes_for(groups), dark, minute)
         return (fig, {"height": "%dpx" % fig.layout.height}, m["minutes"],
-                minute, _meta(m), "/replay?event=%d" % m["id"])
+                minute, _meta(m), _links(m))
 
     @app.callback(
         Output("tl-graph", "figure", allow_duplicate=True),

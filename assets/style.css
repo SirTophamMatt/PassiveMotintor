@@ -1538,6 +1538,7 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 /* The marker carries its own time; Dash 4's minutes box is noise. */
 .tl-slider input { display: none; }
 .tl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 18px; }
+.tl-links { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .tl-knew { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 24px;
     margin-top: 12px; font-size: 13px; }
 .tl-fact { font-size: 19px; font-weight: 700; line-height: 1.25; margin-bottom: 2px; }

@@ -3,6 +3,8 @@
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 datas = [("assets", "assets"),
+         # Templates of the downloadable event files.
+         ("app/replay_player.html", "app"), ("app/timeline_player.html", "app"),
          # Operational Summary template (app/opsum.py TEMPLATE_PATH).
          ("seed/opsum_template.pptx", "seed")]
 binaries = []

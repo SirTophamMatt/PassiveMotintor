@@ -261,24 +261,29 @@ def _focus_key(window):
     return "incident-%s" % window["id"] if window["focus"] else "state"
 
 
+def file_response(export, tag_id, what):
+    """An event's self-contained .html, opened or (?download=1) saved. Shared
+    with the Event Timeline. `export(tag_id)` gives (filename, html) or None."""
+    try:
+        result = export(tag_id)
+    except Exception:
+        log.exception("%s export failed for event %s", what, tag_id)
+        return flask.Response("%s export failed — see the server log." % what,
+                              status=500, mimetype="text/plain")
+    if result is None:
+        return flask.Response("Event not found.", status=404, mimetype="text/plain")
+    name, body = result
+    resp = flask.Response(body, mimetype="text/html")
+    if flask.request.args.get("download"):
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % name
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    return resp
+
+
 def register_callbacks(app):
     @app.server.route("%s/<int:tag_id>" % EXPORT_ROUTE)
     def replay_export_file(tag_id):
-        try:
-            result = replay_export.export(tag_id)
-        except Exception:
-            log.exception("Replay export failed for event %s", tag_id)
-            return flask.Response("Replay export failed — see the server log.",
-                                  status=500, mimetype="text/plain")
-        if result is None:
-            return flask.Response("Event not found.", status=404,
-                                  mimetype="text/plain")
-        name, body = result
-        resp = flask.Response(body, mimetype="text/html")
-        if flask.request.args.get("download"):
-            resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % name
-        resp.headers["Cache-Control"] = "private, max-age=300"
-        return resp
+        return file_response(replay_export.export, tag_id, "Replay")
 
     @app.server.route("%s/diagnose/<int:tag_id>" % EXPORT_ROUTE)
     def replay_export_diagnose(tag_id):
