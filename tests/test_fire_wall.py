@@ -574,10 +574,12 @@ def test_a_direct_callback_post_cannot_get_simulated_data():
               {"id": "fiw-link-km", "property": "value", "value": 5},
               {"id": "fiw-window", "property": "value", "value": 6},
               {"id": "fiw-priority", "property": "value", "value": "severity"},
-              {"id": "fiw-skip-quiet", "property": "value", "value": []}]
+              {"id": "fiw-skip-quiet", "property": "value", "value": []},
+              {"id": "fiw-picks", "property": "data", "value": None}]
     r = client.post("/_dash-update-component", json={
         "output": "fiw-list.children", "outputs": outputs[0], "inputs": inputs,
-        "state": [{"id": "fiw-test", "property": "data", "value": True}],
+        "state": [{"id": "fiw-stage", "property": "data", "value": False},
+                  {"id": "fiw-test", "property": "data", "value": True}],
         "changedPropIds": ["fiw-interval.n_intervals"]})
     assert r.status_code == 200
     assert "TEST Fire" not in r.get_data(as_text=True)

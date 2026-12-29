@@ -1251,6 +1251,12 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .fiw-parked-head { font-size: 13px; font-weight: 700; color: var(--muted); padding: 8px 2px 0; }
 .fiw-card-parked { opacity: 0.6; }
 .fiw-card-parked:hover, .fiw-card-parked.fiw-card-on { opacity: 1; }
+/* Stage board: a card with its Add / Remove button beside it. */
+.fiw-stage-row { display: flex; align-items: center; gap: 8px; }
+.fiw-stage-row .fiw-card { flex: 1; min-width: 0; }
+.fiw-stage-btn { flex: none; width: 78px; margin: 0; padding: 6px 0; font-size: 13px; text-align: center; }
+.fiw-stage-ended { flex: 1; min-width: 0; padding-left: 12px; font-size: 14px; }
+.fiw-stage-clear { margin: 6px 0 0; padding: 4px 10px; font-size: 13px; }
 .fiw-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .fiw-card {
     cursor: pointer; padding: 8px 12px; border-radius: 10px; background: var(--bg-panel);

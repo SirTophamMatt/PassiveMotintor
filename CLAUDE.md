@@ -1462,6 +1462,21 @@ what should I be watching* — and is useful **on its own, before anyone generat
   headline when there is no hazard — the test run's "flood Advice (not a fire)" headline exposed it.
 - Tests: `tests/test_fire_wall.py`.
 
+## Stage board — /wall/stage (built 2026-12-29)
+- **The fire wall, rotating only through what the viewer picked** (public, a `wall.SCENARIOS` row).
+  `app/pages/stage_wall.py` is a thin page over `fire_wall.layout(stage=True)`: same component ids and
+  callbacks (one wall on screen at a time), so a fire-wall change reaches both. Pool = the fire wall's areas
+  of operation, so SES / flood jobs cannot be staged.
+- **Add / Remove** beside each area card, **Clear stage** above the list. Picks are per browser (`fiw-picks`,
+  localStorage), as are its options: `persistence="stage"` keeps them apart from the fire wall's.
+- **Model `app/stage.py`:** a pick holds the ids of the area's FIRES (not the area key, which moves on a link);
+  a fireless area is picked by its warning / burn-area ids. Picks matching nothing are listed "No longer active".
+- Only staged areas rotate or take the map over; nothing is added automatically. A staged area is never
+  skipped as quiet, so "Warnings only" and "Skip quiet" are not offered. Tiles and the map stay statewide.
+- **Buttons are NOT Dash Inputs** (list -> button -> picks -> list is a loop): `assets/stage_board.js` sets
+  `fiw-pick-click` and a clientside callback updates the picks.
+- Tests: `tests/test_stage_wall.py`. Not done: one stage shared by every screen.
+
 ## Linked incidents + FY burnt area on the fire wall (built 2026-12-23)
 - **Admin -> "Linked incidents (fire wall)"** (`app/pages/admin_links.py`, one auth-checked callback):
   an admin picks active FIRE incidents, and burn areas, that are really one incident. Nothing is

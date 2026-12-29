@@ -23,6 +23,7 @@ Same rules as every wall: public, read-only, nothing fetched from a source.
 The areas are computed once per `fire_areas.CACHE_SECONDS` for every viewer
 with the same options.
 """
+import json
 import logging
 import time
 from datetime import datetime, timedelta
@@ -31,7 +32,7 @@ import plotly.graph_objects as go
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
 
 from app import (auth, basemap, fire_areas, fire_demo, map_icons, shell, situation,
-                 stats)
+                 stage as stage_picks, stats)
 from app.modules.pager import data as pager_data
 from app.pages import wall
 
@@ -162,6 +163,15 @@ def rotation(areas, priority=DEFAULT_PRIORITY, skip_quiet=False, now=None):
     return active, parked
 
 
+def staged_rotation(areas, picks, priority=DEFAULT_PRIORITY):
+    """`rotation` for the stage board: what the viewer picked is in, however
+    quiet or unwarned, and nothing else is."""
+    if priority == "warnings":
+        priority = DEFAULT_PRIORITY
+    on, off, _ = stage_picks.split(areas, picks)
+    return rotation(on, priority)[0], rotation(off, priority)[0]
+
+
 def choose_focus(keys, tick, statewide, pin=None, takeover=None, pinnable=None):
     """Which area the map shows. Returns (key or None for the whole state,
     page, pages, mode) — mode is takeover | pinned | rotate. `pinnable` is
@@ -230,11 +240,11 @@ def _layer_option(key, label, colour, shape):
     return {"label": html.Span([swatch, label]), "value": key}
 
 
-def _radio(id_, choices, value, fmt):
+def _radio(id_, choices, value, fmt, persistence=True):
     return dcc.RadioItems(id=id_, options=[{"label": fmt(n), "value": n}
                                            for n in choices],
                           value=value, inline=True, className="display-options",
-                          persistence=True, persistence_type="local")
+                          persistence=persistence, persistence_type="local")
 
 
 def snapshot(link_km, window, test=False):
@@ -257,26 +267,30 @@ def test_locked():
     ], className="panel", style={"maxWidth": "560px", "margin": "40px auto"})
 
 
-def layout(test=False):
+def layout(test=False, stage=False):
+    """The fire wall, or with `stage` the stage board (`app.pages.stage_wall`),
+    whose options are remembered separately (`persistence` is part of the key)."""
+    keep = "stage" if stage else True
+    priorities = [p for p in PRIORITIES if not stage or p[0] != "warnings"]
     options = html.Details([
         html.Summary("⚙ Options", className="btn"),
         html.Div([
             html.Div("Next area every", className="display-panel-label"),
             _radio("fiw-rotate-secs", ROTATE_CHOICES, DEFAULT_ROTATE,
-                   lambda n: f" {n} s"),
+                   lambda n: f" {n} s", keep),
             dcc.Checklist(id="fiw-statewide",
                           options=[{"label": " Include the whole state in the "
                                              "rotation", "value": "state"}],
                           value=["state"], className="display-options",
-                          persistence=True, persistence_type="local"),
+                          persistence=keep, persistence_type="local"),
             html.Div("Attach warnings and nearby incidents within",
                      className="display-panel-label"),
             _radio("fiw-link-km", fire_areas.LINK_KM_CHOICES,
-                   fire_areas.DEFAULT_LINK_KM, lambda n: f" {n} km"),
+                   fire_areas.DEFAULT_LINK_KM, lambda n: f" {n} km", keep),
             html.Div("Burn-area change over the last",
                      className="display-panel-label"),
             _radio("fiw-window", fire_areas.WINDOW_HOURS_CHOICES,
-                   fire_areas.DEFAULT_WINDOW_HOURS, lambda n: f" {n} h"),
+                   fire_areas.DEFAULT_WINDOW_HOURS, lambda n: f" {n} h", keep),
             html.Div("Red = burnt now but not at the start of the window; blue "
                      "= no longer mapped as burnt. The latest change breathes.",
                      className="display-panel-note"),
@@ -285,14 +299,14 @@ def layout(test=False):
                           options=[{"label": " Show financial year to date",
                                     "value": "show"}],
                           value=[], className="display-options",
-                          persistence=True, persistence_type="local"),
+                          persistence=keep, persistence_type="local"),
             html.Div("Side panel", className="display-panel-label"),
             dcc.Checklist(id="fiw-cfa-toggle",
                           options=[{"label": " Show CFA pager summary",
                                     "value": "show"}],
                           value=[], className="display-options",
-                          persistence=True, persistence_type="local"),
-            *wall.map_style_option("fiw-map-style"),
+                          persistence=keep, persistence_type="local"),
+            *wall.map_style_option("fiw-map-style", keep),
             html.Div("Remembered by this browser only.",
                      className="display-panel-note"),
         ], className="fw-options-panel"),
@@ -308,9 +322,12 @@ def layout(test=False):
         dcc.Store(id="fiw-flash", storage_type="memory"),
         dcc.Store(id="fiw-pin", storage_type="memory"),
         dcc.Store(id="fiw-test", data=bool(test)),
+        dcc.Store(id="fiw-stage", data=bool(stage)),
+        dcc.Store(id="fiw-picks", storage_type="local"),
+        dcc.Store(id="fiw-pick-click", storage_type="memory"),
         dcc.Store(id="fiw-focus-key", storage_type="memory"),
         dcc.Store(id="fiw-highlight", storage_type="memory"),
-        wall.header(PATH, stale_id="fiw-stale",
+        wall.header(shell.STAGE_WALL_PATH if stage else PATH, stale_id="fiw-stale",
                     extra=([html.Span("TEST RUN", className="fiw-test-badge"),
                             dcc.Link("Leave test", href=PATH, className="btn")]
                            if test else []) + [options]),
@@ -325,7 +342,7 @@ def layout(test=False):
                               options=[_layer_option(*row) for row in LAYERS],
                               value=DEFAULT_LAYERS, inline=True,
                               className="fw-layer-chips",
-                              persistence=True, persistence_type="local"),
+                              persistence=keep, persistence_type="local"),
                 html.Div(id="fiw-focus", className="fiw-focus"),
                 html.Div(id="fiw-pager", className="wall-dots fiw-pager"),
             ], className="wall-map fiw-map"),
@@ -339,24 +356,29 @@ def layout(test=False):
                 html.Div([
                     dcc.RadioItems(id="fiw-priority",
                                    options=[{"label": label, "value": value}
-                                            for value, label in PRIORITIES],
+                                            for value, label in priorities],
                                    value=DEFAULT_PRIORITY, inline=True,
                                    className="fiw-priority",
-                                   persistence=True, persistence_type="local"),
+                                   persistence=keep, persistence_type="local"),
                     dcc.Checklist(id="fiw-skip-quiet",
                                   options=[{"label": f" Skip areas with no update for "
                                                      f"{QUIET_HOURS} h", "value": "skip"}],
                                   value=[], className="display-options",
-                                  persistence=True, persistence_type="local"),
+                                  style={"display": "none"} if stage else None,
+                                  persistence=keep, persistence_type="local"),
+                    html.Button("Clear stage", className="btn fiw-stage-clear",
+                                title="Take every incident off the stage",
+                                **{"data-stage-action": "clear"}) if stage else None,
                 ], className="fiw-order",
-                    title="Watch and Act and Emergency Warning areas are never "
-                          "skipped"),
+                    title=None if stage else
+                    "Watch and Act and Emergency Warning areas are never "
+                    "skipped"),
                 html.Div(id="fiw-list", className="fiw-list"),
                 html.Div(id="fiw-cfa", className="fiw-cfa",
                          style={"display": "none"}),
             ], className="wall-panel fiw-side"),
         ], className="fiw-body"),
-    ], className="wall-page fiw-page")
+    ], key="stage" if stage else "fire", className="wall-page fiw-page")
 
 
 def _chip(key, label, value, tone):
@@ -544,7 +566,7 @@ def _updated_text(area, now):
     return f"updated {mins // (24 * 60)} days ago"
 
 
-def focus_card(area, snap, mode, now, rotating=None):
+def focus_card(area, snap, mode, now, rotating=None, stage=False):
     """The card over the map for the area in focus (or the state view).
     `rotating` is how many areas are in the rotation, said when it is not all."""
     window = snap.get("window_hours")
@@ -560,6 +582,8 @@ def focus_card(area, snap, mode, now, rotating=None):
                     "operation across the state")
             if rotating is not None and rotating < len(areas):
                 text += f" · {rotating or 'none'} in the rotation"
+            if stage and not rotating:
+                text += ". Press Add on an incident to put it on the stage."
         return html.Div([
             html.Div([html.Span("Whole state", className="fiw-focus-name"),
                       html.Span("PINNED" if mode == "pinned" else None,
@@ -586,15 +610,30 @@ def focus_card(area, snap, mode, now, rotating=None):
     ])
 
 
-def area_list(snap, flashes, priority=DEFAULT_PRIORITY, skip_quiet=False, now=None):
+def _stage_button(action, pick, name):
+    add = action == "add"
+    return html.Button(
+        "Add" if add else "Remove",
+        className="btn fiw-stage-btn" + (" btn-primary" if add else ""),
+        title=f"{'Put' if add else 'Take'} {name} {'on' if add else 'off'} the stage",
+        **{"data-stage-action": action, "data-stage-pick": json.dumps(pick)})
+
+
+def area_list(snap, flashes, priority=DEFAULT_PRIORITY, skip_quiet=False, now=None,
+              picks=None):
     """Every area as a clickable card, in rotation order, then the ones out of
     the rotation under their own heading. The card in focus is highlighted in the
     browser (`HIGHLIGHT_JS`), NOT here: making this list depend on the focus
     would close a loop (list -> pin -> focus -> list) that Dash resolves by
-    holding updates until the next interval tick — clicks took 5-10 s."""
+    holding updates until the next interval tick — clicks took 5-10 s.
+
+    `picks` (a list, even an empty one) makes it the stage board's list: each
+    card gets an Add / Remove button, and picks that have ended are listed."""
     areas = snap.get("areas") or []
     now = now or datetime.now()
-    active, parked = rotation(areas, priority, skip_quiet, now)
+    stage = picks is not None
+    active, parked = (staged_rotation(areas, picks, priority) if stage
+                      else rotation(areas, priority, skip_quiet, now))
     parked_keys = {a.key for a in parked}
     flashed = {fire_areas.area_for_member(areas, f["member"]).key
                for f in (flashes or [])
@@ -606,9 +645,13 @@ def area_list(snap, flashes, priority=DEFAULT_PRIORITY, skip_quiet=False, now=No
                  className="muted fiw-card-meta"),
     ], id={"type": "fiw-area", "key": STATE_KEY}, n_clicks=0,
         className="fiw-card", **{"data-key": STATE_KEY})]
+    if stage:
+        cards.append(html.Div(f"On the stage ({len(active)})",
+                              className="fiw-parked-head"))
     for area in active + parked:
         if parked and area is parked[0]:
-            cards.append(html.Div(f"Out of the rotation ({len(parked)})",
+            cards.append(html.Div(("Not on the stage" if stage else
+                                   "Out of the rotation") + f" ({len(parked)})",
                                   className="fiw-parked-head"))
         out = " fiw-card-parked" if area.key in parked_keys else ""
         level = LEVEL_KEYS.get(area.level, "none")
@@ -621,7 +664,7 @@ def area_list(snap, flashes, priority=DEFAULT_PRIORITY, skip_quiet=False, now=No
         if change and area.step_at:
             change.append(html.Span(f" · latest {area.step_at:%H:%M}",
                                     className="muted"))
-        cards.append(html.Div([
+        card = html.Div([
             html.Div([html.Span(area.name, className="fiw-card-name"),
                       html.Span("NEW", className="fw-badge")
                       if area.key in flashed else None],
@@ -631,7 +674,25 @@ def area_list(snap, flashes, priority=DEFAULT_PRIORITY, skip_quiet=False, now=No
             html.Div(change, className="fiw-card-change") if change else None,
         ], id={"type": "fiw-area", "key": area.key}, n_clicks=0,
             title="Pin the map on this area",
-            className=f"fiw-card fiw-card-{level}{out}", **{"data-key": area.key}))
+            className=f"fiw-card fiw-card-{level}{out}", **{"data-key": area.key})
+        if stage:
+            # Beside the card, not in it: a click on the card pins the map.
+            pick = stage_picks.pick_for(area)
+            if area.key in parked_keys:
+                button = _stage_button("add", pick, area.name)
+            else:
+                button = _stage_button(
+                    "remove", {**pick, "ids": sorted(area.member_ids())}, area.name)
+            card = html.Div([card, button], className="fiw-stage-row")
+        cards.append(card)
+    # An unreadable snapshot is not "ended".
+    ended = stage_picks.split(areas, picks)[2] if stage and snap.get("ok") else []
+    if ended:
+        cards.append(html.Div(f"No longer active ({len(ended)})",
+                              className="fiw-parked-head"))
+        cards += [html.Div([html.Span(p["name"], className="muted fiw-stage-ended"),
+                            _stage_button("remove", p, p["name"])],
+                           className="fiw-stage-row") for p in ended]
     return cards
 
 
@@ -924,14 +985,20 @@ def register_callbacks(app):
         Input("theme-store", "data"),
         Input("fiw-priority", "value"),
         Input("fiw-skip-quiet", "value"),
+        Input("fiw-picks", "data"),
+        State("fiw-stage", "data"),
         State("fiw-test", "data"))
     def render(tick, _refresh, flashes, pinned, layers, statewide, link_km,
-               window, map_mode, dark, priority, skip_quiet, test):
+               window, map_mode, dark, priority, skip_quiet, picks, stage, test):
         snap = snapshot(link_km, window, test)
         areas = snap.get("areas") or []
         now_ts, now = time.time(), datetime.now()
-        flash, flash_area = hot_flash(flashes, areas, now_ts)
-        active, _ = rotation(areas, priority, "skip" in (skip_quiet or []), now)
+        if stage:
+            active, _ = staged_rotation(areas, picks, priority)
+        else:
+            active, _ = rotation(areas, priority, "skip" in (skip_quiet or []), now)
+        # On the stage board only what is on the stage may take the map over.
+        flash, flash_area = hot_flash(flashes, active if stage else areas, now_ts)
         keys = [a.key for a in active]
         focus_key, page, pages, mode = choose_focus(
             keys, tick, bool(statewide and "state" in statewide), pinned,
@@ -956,7 +1023,7 @@ def register_callbacks(app):
         elif pages > 1:
             dots.append(html.Span(f"View {page + 1} of {pages}", className="wall-next"))
         resume = {"display": "inline-block" if mode == "pinned" else "none"}
-        return (fig, focus_card(focus, snap, mode, now, len(active)),
+        return (fig, focus_card(focus, snap, mode, now, len(active), bool(stage)),
                 focus_key or STATE_KEY, dots, text, banner_cls, resume)
 
     @app.callback(
@@ -967,10 +1034,14 @@ def register_callbacks(app):
         Input("fiw-window", "value"),
         Input("fiw-priority", "value"),
         Input("fiw-skip-quiet", "value"),
+        Input("fiw-picks", "data"),
+        State("fiw-stage", "data"),
         State("fiw-test", "data"))
-    def refresh_list(_, flashes, link_km, window, priority, skip_quiet, test):
+    def refresh_list(_, flashes, link_km, window, priority, skip_quiet, picks,
+                     stage, test):
         return area_list(snapshot(link_km, window, test), flashes, priority,
-                         "skip" in (skip_quiet or []))
+                         "skip" in (skip_quiet or []),
+                         picks=(picks or []) if stage else None)
 
     # On its own so the toggle never redraws the map; hidden runs no query.
     @app.callback(
