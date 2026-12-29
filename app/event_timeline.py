@@ -172,7 +172,7 @@ FLOODED_SQL = (
 
 def gauges(start, end):
     """Every gauge that reached Minor in the event: [{name, spans of class
-    (1 Minor, 2 Moderate, 3 Major), peak, peak_t, top}], worst first."""
+    (1 Minor, 2 Moderate, 3 Major), peak, peak_t, top, r: readings}], worst first."""
     lo = (start - timedelta(minutes=STALE_MINUTES)).strftime(_FMT)
     hi = end.strftime(_FMT)
     keys = database.read_df(FLOODED_SQL, [lo, hi])["station_key"].tolist()
@@ -186,13 +186,14 @@ def gauges(start, end):
     total = replay_export._minutes(end, start)
     out = []
     for key, grp in df.groupby("station_key", sort=False):
-        states, last, peak, peak_t = [], None, None, None
+        states, last, peak, peak_t, readings = [], None, None, None, []
         for ts, h in zip(grp["ts"], grp["height_m"]):
             t = replay_export._minutes(ts.to_pydatetime(), start)
             if last is not None and t - last > STALE_MINUTES:
                 states.append([last + STALE_MINUTES, None])
             states.append([t, replay_export._classify(h, levels.get(key)) or None])
             last = t
+            readings.append([t, float(h)])
             if t >= 0 and (peak is None or h > peak):
                 peak, peak_t = float(h), t
         if last is not None:
@@ -201,8 +202,10 @@ def gauges(start, end):
         if spans and peak is not None:
             out.append({"name": str(grp["station_name"].iloc[-1]).strip(),
                         "spans": spans, "peak": peak, "peak_t": peak_t,
-                        "top": max(s[2] for s in spans)})
+                        "top": max(s[2] for s in spans), "r": readings})
     out.sort(key=lambda g: (-g["top"], g["peak_t"]))
+    for g in out[MAX_GAUGES:]:
+        g["r"] = []             # not drawn, so never read out
     return out
 
 
@@ -373,6 +376,44 @@ def at_moment(m, t):
         "ses": sum(s <= t for s in m["ses"]) if known("ses") else None,
         "roads": closures if known("roads") else None,
     }
+
+
+def warnings_at(m, t):
+    """[(level, [place])] in force at minute t, highest level first.
+    None = community warnings were not being recorded then."""
+    since = m["from"]["warnings"]
+    if since is None or since > t or "community warnings" in m["failed"]:
+        return None
+    levels = {}
+    for w in m["warnings"]:
+        level = _at(w["spans"], t, m["minutes"])
+        if level:
+            levels.setdefault(level, []).append(w["title"])
+    return sorted(levels.items(), key=lambda kv: -_LEVEL_RANK.get(kv[0], 0))
+
+
+# A change smaller than this over TREND_MINUTES is "steady".
+TREND_M, TREND_MINUTES = 0.02, 180
+
+
+def gauges_at(m, t, limit=2):
+    """The gauges that matter most at minute t: highest class then, then the
+    event's own order. [{name, height, cls (None = below Minor), trend}]"""
+    out = []
+    for g in m["gauges"]:
+        upto = [x for x in g["r"] if x[0] <= t]
+        if not upto or t - upto[-1][0] > STALE_MINUTES:
+            continue
+        now_t, height = upto[-1]
+        before = [h for rt, h in upto if rt <= now_t - TREND_MINUTES]
+        trend = None
+        if before:
+            d = height - before[-1]
+            trend = "rising" if d > TREND_M else "falling" if d < -TREND_M else "steady"
+        out.append({"name": g["name"], "height": height, "trend": trend,
+                    "cls": _at(g["spans"], t, m["minutes"])})
+    out.sort(key=lambda g: -(g["cls"] or 0))
+    return out[:limit]
 
 
 _LANE_NAMES = {"bom": "BoM warnings", "ses": "SES requests", "roads": "road closures"}

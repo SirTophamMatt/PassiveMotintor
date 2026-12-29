@@ -795,7 +795,13 @@ reaching for live data would leave the replay map empty.
   index and it scans every reading (a test checks the plan). 0.07 s for 4 days in 1.4 M readings.
 - Cached per event for all viewers: 10 min, 2 min while ongoing (the page refreshes every 2 min).
 - One callback draws the figure AND sets the slider, so the marker cannot be stale; moving it is a `Patch`
-  of `layout.shapes[0]`. `uirevision` includes the lane list, or a y range lands on another lane.
+  of `layout.shapes[0]` (line) and `layout.annotations[0]` (time tag) — keep both first.
+- **Look = the agreed mockup (2026-12-29).** Lane name + subtitle in the left margin, names and levels as
+  text on the bars, peaks labelled instead of y axes, captions in What changed (`_captions`, critical first,
+  4 rows; the rest hover), then "At … we knew" in words (`knew`) with the statewide counts on one line.
+  Chips Weather / Rivers / Response / Fires (Fires off by default) switch lanes; community warnings and What
+  changed always show. No zoom. Label fitting assumes `PLOT_PX`, which `.tl-chart`'s min-width guarantees:
+  change them together. The chart scrolls sideways below that width. Warning colours stay the app's own.
 - Tests: `tests/test_event_timeline.py`. Not done: power lane (collection is off), a PDF/PNG export,
   narrowing an event to an area.
 
