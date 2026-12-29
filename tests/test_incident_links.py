@@ -270,25 +270,91 @@ def test_a_link_needs_a_fire():
     assert il.links() == []
 
 
+# --- burn areas left out --------------------------------------------------- #
+def test_a_burn_area_the_reported_size_already_covers_can_be_left_out():
+    """Enfield, 2026-12-29: one reported size covered two burn areas 2 km apart,
+    and the second one sat on its own unsized Triple Zero record."""
+    put("enfield", 145.0, size="2078 Ha."), put("dereel", 145.08, size="Small")
+    put_burn("grubbed", 145.0), put_burn("browns", 145.08)
+
+    def total():
+        return sum(a.area_ha for a in fa.compute(NOW)["areas"])
+    before_fy = fy_ha().ha
+    assert total() == pytest.approx(2078 + BURN_HA, rel=0.001)
+    il.exclude(["browns"])
+    snap = fa.compute(NOW)
+    assert total() == pytest.approx(2078)
+    assert len(snap["areas"]) == 2                          # two fires still
+    area = next(a for a in snap["areas"] if "browns" in a.member_ids())
+    assert "browns" in area.uncounted                       # drawn, not counted
+    assert "(not counted)" in str([fiw._member_row(m) for m in area.members])
+    fy = fy_ha()
+    assert fy.ha == pytest.approx(before_fy - BURN_HA, rel=0.001)
+    assert fy.planned_ha == 0
+    assert len(stats.burn_areas_started(NOW - timedelta(days=1),
+                                        NOW + timedelta(days=1))) == 2   # /stats as is
+    il.include("browns")
+    assert total() == pytest.approx(2078 + BURN_HA, rel=0.001)
+
+
+def test_a_left_out_burn_area_stays_out_when_it_is_remapped():
+    put("a", size="Small")
+    put_burn("v1", 145.0, name="Big Burn")
+    il.exclude(["v1"])
+    database.execute("UPDATE fire_incidents SET resolved = 1 WHERE source_id = 'v1'")
+    put_burn("v2", 145.005, name="Big Burn")
+    put_burn("far", 147.0, name="Big Burn")
+    assert il.excluded_ids() == {"v1", "v2"}
+    assert [s for s, _ in il.countable()] == ["far"]
+    assert next(a for a in fa.compute(NOW)["areas"]
+                if "a" in a.member_ids()).area_ha == 0
+    il.include("v2")                        # by any of its mappings
+    assert il.exclusions() == []
+
+
+def test_a_linked_burn_area_can_be_left_out():
+    put("a", size="Small")
+    put_burn("burn", 145.3)
+    il.save(["a", "burn"])
+    assert "Leave out of burnt area" in str(admin_links.link_list(il.links()))
+    il.exclude(["burn"])
+    assert fa.compute(NOW)["areas"][0].area_ha == 0
+    text = str(admin_links.link_list(il.links(), il.excluded_ids()))
+    assert "Count again" in text and "not counted" in text
+
+
+def test_only_burn_areas_can_be_left_out():
+    put("a")
+    for ids in ([], ["a"], ["nope"]):
+        with pytest.raises(il.LinkError):
+            il.exclude(ids)
+
+
 # --- admin panel ----------------------------------------------------------- #
 OUT = [{"id": i, "property": p} for i, p in (
     ("admin-link-list", "children"), ("admin-link-pick", "options"),
     ("admin-link-pick", "value"), ("admin-link-target", "options"),
     ("admin-link-target", "value"), ("admin-link-name", "value"),
-    ("admin-link-status", "children"))]
+    ("admin-link-status", "children"), ("admin-burn-list", "children"),
+    ("admin-burn-pick", "options"), ("admin-burn-pick", "value"),
+    ("admin-burn-status", "children"))]
 
 
-def _press(client, picked):
+def _press(client, picked, burns=()):
     output = "..%s.." % "...".join(f"{o['id']}.{o['property']}" for o in OUT)
     return client.post("/_dash-update-component", json={
         "output": output, "outputs": OUT,
         "inputs": [{"id": "admin-link-save", "property": "n_clicks", "value": 1},
-                   [], [], []],
-        "changedPropIds": ["admin-link-save.n_clicks"],
+                   [], [], [],
+                   {"id": "admin-burn-save", "property": "n_clicks", "value": 1}, []],
+        "changedPropIds": [("admin-burn-save" if burns else "admin-link-save")
+                           + ".n_clicks"],
         "state": [{"id": "admin-link-pick", "property": "value", "value": picked},
                   {"id": "admin-link-target", "property": "value", "value": "new"},
                   {"id": "admin-link-name", "property": "value", "value": "Joined"},
-                  {"id": "admin-link-mode", "property": "value", "value": "same"}]})
+                  {"id": "admin-link-mode", "property": "value", "value": "same"},
+                  {"id": "admin-burn-pick", "property": "value",
+                   "value": list(burns)}]})
 
 
 def test_only_an_admin_can_link(monkeypatch):
@@ -302,6 +368,18 @@ def test_only_an_admin_can_link(monkeypatch):
     assert r.status_code == 200 and "Linked 2 records" in r.get_data(as_text=True)
     assert il.links()[0].name == "Joined"
     assert "already linked" in _press(client, ["a", "b"]).get_data(as_text=True)
+
+
+def test_only_an_admin_can_leave_a_burn_area_out(monkeypatch):
+    from app.factory import create_app
+    client = create_app(autostart=False).server.test_client()
+    put_burn("burn", 145.0)
+    _press(client, [], ["burn"])
+    assert il.exclusions() == []
+    monkeypatch.setattr(auth, "is_admin", lambda: True)
+    r = _press(client, [], ["burn"])
+    assert r.status_code == 200 and "Left out 1 burn area." in r.get_data(as_text=True)
+    assert il.excluded_ids() == {"burn"}
 
 
 def test_panel_lists_links_with_their_buttons():

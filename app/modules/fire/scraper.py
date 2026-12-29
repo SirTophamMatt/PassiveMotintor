@@ -9,7 +9,7 @@ continuity heartbeat).
 
 The feed also carries historical DELWP burn-area footprints (``feedType``
 ``burn-area``): stored, but kept out of live counts. Total Fire Ban
-declarations (published as Fire *incidents* with the whole fire district as
+and Fire Danger Rating declarations (published as Fire *incidents* with the whole fire district as
 their polygon) are NOT stored — they are restrictions, not events, and the FDR
 tool records them from CFA's own feed (see ``fire_data.is_fire_ban``). All
 other categories are kept (fire, storm/tree-down, rescue, met warnings, ...) so
@@ -165,7 +165,7 @@ def _extract(feature):
 
 
 def _is_fire_ban_feature(feature, row):
-    """A Total Fire Ban declaration (see `fire_data.is_fire_ban`), read from
+    """A Total Fire Ban / Fire Danger Rating declaration (see `fire_data.is_fire_ban`), read from
     the extracted row plus the feed's `sourceFeed`, which is not stored."""
     props = feature.get("properties") or {}
     return fire_data.is_fire_ban(
@@ -262,7 +262,8 @@ def fetch_fire_data():
         if not row["source_id"]:
             continue
         if _is_fire_ban_feature(feature, row):
-            # A Total Fire Ban: a whole district's restriction, not an
+            # A Total Fire Ban or Fire Danger Rating: a whole district's
+            # declaration, not an
             # incident. Not stored, so it is never a fire, an area of
             # operation or a 4-million-hectare "burnt area"; one stored before
             # this check is resolved by the sweep below like any row that left
@@ -306,6 +307,6 @@ def fetch_fire_data():
     }])
     log.info("Fire fetch: %d features (%d new, %d updated), %d active events"
              "%s", len(rows), inserted, updated, len(active),
-             f", {fire_bans} Total Fire Ban declaration(s) not stored"
+             f", {fire_bans} Total Fire Ban / Fire Danger Rating declaration(s) not stored"
              if fire_bans else "")
     return inserted

@@ -18,6 +18,10 @@ burn area under a NEW id each time it re-maps it, so a link also covers every
 burn area of the same name that overlaps a linked one (`_follow_remaps`). That
 is worked out when links are read; only what the admin picked is stored.
 
+An admin can also leave a burn area OUT of the burnt-area figures (`exclude`),
+linked or not: one fire can be mapped as two burn areas a few km apart while its
+reported size already covers both. It is still drawn.
+
 UI-free. Nothing here touches the collected incidents: unlinking restores
 exactly what the feed published. Links are kept after the incidents close, so
 the financial-year burnt area keeps counting the fire once.
@@ -122,13 +126,23 @@ def links():
 
 
 def _follow_remaps(links_):
-    """Fill `Link.remaps`: burn areas with the same name as a linked one whose
-    ground overlaps it, or overlaps one already followed (a fire's perimeter
-    can move well away from its first shape)."""
-    if not any(m["burn"] for link in links_ for m in link.members):
-        return
-    from app.fire_areas import polygons_only, to_metric
+    """Fill `Link.remaps`: the other mappings of each link's burn areas."""
+    burns = [[m["source_id"] for m in link.members if m["burn"]] for link in links_]
     taken = {m["source_id"] for link in links_ for m in link.members}
+    for link, found in zip(links_, _remaps_of(burns, taken)):
+        link.remaps = found
+
+
+def _remaps_of(seed_lists, taken):
+    """For each list of burn-area ids, the ids of its other mappings: burn areas
+    with the same name as one of them whose ground overlaps it, or overlaps one
+    already followed (a fire's perimeter can move well away from its first
+    shape). An id in `taken`, or followed for an earlier list, is not repeated."""
+    out = [[] for _ in seed_lists]
+    if not any(seed_lists):
+        return out
+    from app.fire_areas import polygons_only, to_metric
+    taken = set(taken)
     names = database.read_df("SELECT source_id, headline, location FROM fire_incidents "
                              "WHERE feed_type = 'burn-area' AND geometry IS NOT NULL")
     by_name, name_of = {}, {}
@@ -136,8 +150,7 @@ def _follow_remaps(links_):
         sid, name = str(r["source_id"]), _burn_name(r)
         name_of[sid] = name
         by_name.setdefault(name, []).append(sid)
-    for link in links_:
-        burns = [m["source_id"] for m in link.members if m["burn"]]
+    for found, burns in zip(out, seed_lists):
         ids = sorted({sid for b in burns if name_of.get(b)
                       for sid in by_name[name_of[b]]})
         if len(ids) < 2:
@@ -158,10 +171,11 @@ def _follow_remaps(links_):
             at = reached.pop()
             hits = [s for s in waiting if name_of[s] == name_of[at]
                     and shapes[s].intersection(shapes[at]).area > 0]
-            link.remaps += hits
+            found += hits
             taken.update(hits)
             reached += hits
             waiting = [s for s in waiting if s not in taken]
+    return out
 
 
 def by_incident():
@@ -183,6 +197,70 @@ def linkable():
     rows = sorted((_is_burn(r), label_for(r).lower(), str(r["source_id"]), label_for(r))
                   for r in rows if str(r["source_id"]) not in taken)
     return [(sid, label) for _, _, sid, label in rows]
+
+
+# --------------------------------------------------------------------------- #
+# Burn areas left out of the burnt-area figures
+# --------------------------------------------------------------------------- #
+def exclusions():
+    """[{source_id, label, active, remaps}] of the burn areas an admin left out,
+    newest first. Like a link, one covers the burn area's re-mapped versions."""
+    df = database.read_df(
+        "SELECT e.source_id, e.label, f.resolved FROM burn_area_exclusions e "
+        "LEFT JOIN fire_incidents f ON f.source_id = e.source_id "
+        "ORDER BY e.added_at DESC, e.source_id")
+    out = [{"source_id": str(r["source_id"]),
+            "label": _text(r["label"]) or str(r["source_id"]),
+            "active": r["resolved"] == 0, "remaps": []} for r in df.to_dict("records")]
+    try:
+        ids = [e["source_id"] for e in out]
+        for e, found in zip(out, _remaps_of([[i] for i in ids], ids)):
+            e["remaps"] = found
+    except Exception:                   # those picked still stand
+        log.exception("Burn areas left out: following re-mapped versions failed")
+    return out
+
+
+def excluded_ids(items=None):
+    """Every burn-area id left out, re-mapped versions included."""
+    return {sid for e in (exclusions() if items is None else items)
+            for sid in [e["source_id"]] + e["remaps"]}
+
+
+def countable(left_out=None):
+    """[(source_id, label)] of the burn areas in the feed now that count."""
+    left_out = excluded_ids() if left_out is None else left_out
+    rows = database.read_df(
+        "SELECT * FROM fire_incidents WHERE feed_type = 'burn-area' "
+        "AND resolved = 0 AND geometry IS NOT NULL").to_dict("records")
+    return sorted(((str(r["source_id"]), label_for(r)) for r in rows
+                   if str(r["source_id"]) not in left_out),
+                  key=lambda o: (o[1].lower(), o[0]))
+
+
+def exclude(ids):
+    """Leave burn areas out of the burnt-area figures."""
+    ids = list(dict.fromkeys(str(i) for i in (ids or []) if i))
+    if not ids:
+        raise LinkError("Choose at least one burn area.")
+    rows = _rows(ids)
+    if not all(_is_burn(r) for r in rows.values()):
+        raise LinkError("Only burn areas can be left out.")
+    now = datetime.now().strftime(_TS)
+    database.insert_rows("burn_area_exclusions", [
+        {"source_id": i, "label": label_for(rows[i]), "added_at": now}
+        for i in ids], ignore_duplicates=True)
+    _changed()
+
+
+def include(source_id):
+    """Count a burn area again, whichever of its mappings was left out."""
+    sid = str(source_id)
+    for e in exclusions():
+        if sid == e["source_id"] or sid in e["remaps"]:
+            database.execute("DELETE FROM burn_area_exclusions WHERE source_id = ?",
+                             [e["source_id"]])
+    _changed()
 
 
 # --------------------------------------------------------------------------- #

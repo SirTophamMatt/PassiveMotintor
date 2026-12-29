@@ -1,4 +1,5 @@
-"""Total Fire Ban declarations are not fires (found live 2026-12-03).
+"""Total Fire Ban and Fire Danger Rating declarations are not fires (found
+live 2026-12-03, and 2026-12-29 for a CATASTROPHIC rating).
 
 VicEmergency publishes each district's TFB as an INCIDENT with category1
 "Fire" and the WHOLE fire district as its polygon. Counted as a fire, the
@@ -17,10 +18,18 @@ from app.modules.fire import data as fire_data, scraper
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures",
                        "osom_tfb_mallee_20261203.json")
+FDR_FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures",
+                           "osom_fdr_catastrophic_20261229.json")
+FDR_ID = "fdr/South_West/29-12-2026"
 
 
 def tfb_feature():
     with open(FIXTURE, encoding="utf-8") as fh:
+        return json.load(fh)["features"][0]
+
+
+def fdr_feature():
+    with open(FDR_FIXTURE, encoding="utf-8") as fh:
         return json.load(fh)["features"][0]
 
 
@@ -60,6 +69,10 @@ def test_the_fixture_is_a_whole_district():
     {"category1": "Fire", "category2": " total fire ban "},       # journal state
     {"id": "x", "sourceFeed": "cfa-fdrtfb"},
     {"source_id": "x", "source_feed": "CFA-FDRTFB"},
+    fdr_feature()["properties"],
+    {"source_id": "fdr/South_West/29-12-2026", "category1": "Fire"},
+    {"category1": "Fire", "category2": "Fire Danger Rating"},
+    {"id": "x", "sourceFeed": "cfa-fdr"},
 ])
 def test_is_fire_ban(row):
     assert fire_data.is_fire_ban(row)
@@ -178,3 +191,55 @@ def test_replay_export_leaves_out_the_journalled_fire_ban(legacy):
                                        now + timedelta(hours=1),
                                        replay_export._Geoms())
     assert [e["k"] for e in ents] == ["F1"]
+
+
+# --------------------------------------------------------------------------- #
+# A CATASTROPHIC Fire Danger Rating (2026-12-29): the same, by another feed
+# --------------------------------------------------------------------------- #
+def test_a_fire_danger_rating_is_not_stored(db, monkeypatch):
+    f = fdr_feature()
+    assert f["properties"]["status"] == "CATASTROPHIC"
+    assert fa.area_ha(fa.polygons_only(f["geometry"])) > 10_000_000
+    monkeypatch.setattr(scraper, "_fetch_feed", lambda: [f, fire_feature()])
+    scraper.fetch_fire_data()
+    assert stored(FDR_ID).empty
+    ts = database.read_df("SELECT * FROM fire_timeseries")
+    assert ts["active_fires"].tolist() == [1]
+
+
+def test_a_fire_danger_rating_stored_earlier_never_counts(db, monkeypatch, old_scraper):
+    if not fa.HAVE_SHAPELY:
+        pytest.skip("shapely not installed")
+    monkeypatch.setattr(scraper, "_fetch_feed",
+                        lambda: [fdr_feature(), fire_feature()])
+    scraper.fetch_fire_data()
+    assert stored(FDR_ID)["resolved"].tolist() == [0]
+    assert fire_data.latest_counts()["active_fires"] == 1
+    snap = fa.compute(now=datetime.now())
+    assert sum(a.area_ha for a in snap["areas"]) == pytest.approx(12.0)
+    hist = database.read_df("SELECT source_id FROM fire_area_history")
+    assert FDR_ID not in hist["source_id"].tolist()
+
+
+def test_a_recorded_declaration_is_never_a_burn_areas_predecessor(db):
+    """The district polygon was recorded as a fire shape before the fix. A new
+    burn area inside it must not read as that district having shrunk."""
+    if not fa.HAVE_SHAPELY:
+        pytest.skip("shapely not installed")
+    now = datetime.now().replace(microsecond=0)
+
+    def shape_row(sid, mp, at):
+        return {"source_id": sid, "recorded_at": at.strftime("%Y-%m-%d %H:%M:%S"),
+                "geometry": json.dumps(mp), "geom_hash": fa.geom_hash(mp),
+                "area_ha": fa.area_ha(mp)}
+
+    district = fa.polygons_only(fdr_feature()["geometry"])
+    burn = {"type": "MultiPolygon", "coordinates": [[[
+        [141.50, -36.20], [141.52, -36.20], [141.52, -36.18],
+        [141.50, -36.18], [141.50, -36.20]]]]}
+    database.insert_rows("fire_area_history", [
+        shape_row(FDR_ID, district, now - timedelta(hours=3)),
+        shape_row("B1", burn, now - timedelta(hours=1))])
+    change = fa.area_changes(["B1"], now=now)["B1"]
+    assert change.predecessor is None
+    assert change.reduced_ha == 0

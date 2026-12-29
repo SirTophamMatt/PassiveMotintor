@@ -27,12 +27,20 @@ NOT_INCIDENT_FEED_TYPES = ("warning", "burn-area")
 # 4-million-hectare "burnt area" on the fire wall (first live TFB, 2026-12-03).
 # The scraper does not store them (the FDR tool records TFB days from CFA's own
 # feed); this predicate also keeps rows stored before that out of every count.
-FIRE_BAN_SOURCE_FEED = "cfa-fdrtfb"
-FIRE_BAN_ID_PREFIX = "tfb/"
-FIRE_BAN_CATEGORY = "total fire ban"
+#
+# A high Fire Danger Rating is published the same way (first live 2026-12-29:
+# sourceFeed `cfa-fdr`, id `fdr/<District>/<dd-mm-yyyy>`, category2 "Fire Danger
+# Rating", status "CATASTROPHIC"; one feature covering South West, Wimmera and
+# Mallee, 10.8 million ha), so "fire ban" here means either declaration.
+FIRE_BAN_SOURCE_FEED_PREFIX = "cfa-fdr"           # cfa-fdr and cfa-fdrtfb
+FIRE_BAN_ID_PREFIXES = ("tfb/", "fdr/")
+FIRE_BAN_CATEGORIES = ("total fire ban", "fire danger rating")
 # The same test in SQL, for queries over stored rows (resolved ones included).
-FIRE_BAN_SQL = ("(LOWER(COALESCE(source_id, '')) LIKE 'tfb/%' "
-                "OR LOWER(TRIM(COALESCE(category2, ''))) = 'total fire ban')")
+# The id test stands alone for tables that hold only the id.
+FIRE_BAN_ID_SQL = "(%s)" % " OR ".join(
+    f"LOWER(COALESCE(source_id, '')) LIKE '{p}%'" for p in FIRE_BAN_ID_PREFIXES)
+FIRE_BAN_SQL = "(%s OR LOWER(TRIM(COALESCE(category2, ''))) IN (%s))" % (
+    FIRE_BAN_ID_SQL, ", ".join(f"'{c}'" for c in FIRE_BAN_CATEGORIES))
 
 
 def _lower(value):
@@ -42,13 +50,13 @@ def _lower(value):
 
 
 def is_fire_ban(row):
-    """True for a Total Fire Ban declaration: a stored row, a journal state, or
-    the feed's own properties (`id` / `sourceFeed`)."""
+    """True for a Total Fire Ban or Fire Danger Rating declaration: a stored
+    row, a journal state, or the feed's own properties (`id` / `sourceFeed`)."""
     sid = _lower(row.get("source_id") or row.get("id"))
-    return (sid.startswith(FIRE_BAN_ID_PREFIX)
-            or _lower(row.get("category2")) == FIRE_BAN_CATEGORY
+    return (sid.startswith(FIRE_BAN_ID_PREFIXES)
+            or _lower(row.get("category2")) in FIRE_BAN_CATEGORIES
             or _lower(row.get("source_feed") or row.get("sourceFeed"))
-            == FIRE_BAN_SOURCE_FEED)
+            .startswith(FIRE_BAN_SOURCE_FEED_PREFIX))
 
 
 def without_fire_bans(df, id_col="source_id"):

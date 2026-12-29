@@ -347,6 +347,13 @@ CREATE TABLE IF NOT EXISTS incident_link_members (
     label TEXT,
     added_at TEXT NOT NULL
 );
+-- Burn areas an admin left out of the burnt-area figures: still collected and
+-- drawn, never added up (app/incident_links.py).
+CREATE TABLE IF NOT EXISTS burn_area_exclusions (
+    source_id TEXT PRIMARY KEY,             -- fire_incidents.source_id
+    label TEXT,
+    added_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS power_timeseries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
