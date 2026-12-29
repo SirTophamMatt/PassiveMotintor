@@ -20,6 +20,7 @@ and never scans `flood_observations` (see the 2026-08-09 postmortem).
 import logging
 import threading
 import time
+from bisect import bisect_right
 from datetime import timedelta
 
 import pandas as pd
@@ -342,6 +343,13 @@ def _at(spans, t, end):
     return None
 
 
+def _last(rows, t):
+    """The last of time-ordered [t, …] rows at or before t. The export asks this
+    for every moment of an event, so it must not walk the list."""
+    i = bisect_right(rows, t, key=lambda r: r[0])
+    return rows[i - 1] if i else None
+
+
 def at_moment(m, t):
     """What was known at minute t. None = not being recorded then."""
     end = m["minutes"]
@@ -349,20 +357,12 @@ def at_moment(m, t):
     def known(key):
         return (m["from"][key] is not None and m["from"][key] <= t
                 and _LANE_NAMES[key] not in m["failed"])
-    row = None
-    for r in m["recorded"]:
-        if r[0] > t:
-            break
-        row = r
+    row = _last(m["recorded"], t)
     if row is not None and t - row[0] > RECORDED_STALE:
         row = None
     classes = [_at(g["spans"], t, end) for g in m["gauges"]]
     flood_ok = "river gauges" not in m["failed"]
-    closures = 0
-    for step in m["roads"]:
-        if step[0] > t:
-            break
-        closures = step[1]
+    closures = (_last(m["roads"], t) or [0, 0])[1]
     return {
         "emergency": row[3] if row else None,
         "watch_act": row[4] if row else None,
@@ -373,7 +373,7 @@ def at_moment(m, t):
         "major": classes.count(3) if flood_ok else None,
         "moderate": classes.count(2) if flood_ok else None,
         "minor": classes.count(1) if flood_ok else None,
-        "ses": sum(s <= t for s in m["ses"]) if known("ses") else None,
+        "ses": bisect_right(m["ses"], t) if known("ses") else None,
         "roads": closures if known("roads") else None,
     }
 
@@ -401,14 +401,14 @@ def gauges_at(m, t, limit=2):
     event's own order. [{name, height, cls (None = below Minor), trend}]"""
     out = []
     for g in m["gauges"]:
-        upto = [x for x in g["r"] if x[0] <= t]
-        if not upto or t - upto[-1][0] > STALE_MINUTES:
+        latest = _last(g["r"], t)
+        if latest is None or t - latest[0] > STALE_MINUTES:
             continue
-        now_t, height = upto[-1]
-        before = [h for rt, h in upto if rt <= now_t - TREND_MINUTES]
+        height = latest[1]
+        before = _last(g["r"], latest[0] - TREND_MINUTES)
         trend = None
         if before:
-            d = height - before[-1]
+            d = height - before[1]
             trend = "rising" if d > TREND_M else "falling" if d < -TREND_M else "steady"
         out.append({"name": g["name"], "height": height, "trend": trend,
                     "cls": _at(g["spans"], t, m["minutes"])})

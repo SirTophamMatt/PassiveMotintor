@@ -802,8 +802,14 @@ reaching for live data would leave the replay map empty.
   Chips Weather / Rivers / Response / Fires (Fires off by default) switch lanes; community warnings and What
   changed always show. No zoom. Label fitting assumes `PLOT_PX`, which `.tl-chart`'s min-width guarantees:
   change them together. The chart scrolls sideways below that width. Warning colours stay the app's own.
-- Tests: `tests/test_event_timeline.py`. Not done: power lane (collection is off), a PDF/PNG export,
-  narrowing an event to an area.
+- **Download (2026-12-29):** `/timeline/export/<tag id>` (`?download=1` saves it) = one self-contained .html,
+  ~5 MB, plays offline (`app/timeline_export.py` + `app/timeline_player.html`): play / speeds, slider, keys,
+  chips, light/dark. The chart is `timeline.figure` with EVERY lane, both themes; the player takes switched-off
+  lanes out and restacks (lane titles carry `name=<lane>`; row order = `LANES`). The words are `knew` / `_counts`
+  worked out per stop in Python, never re-implemented in JS, so file and page cannot disagree. Stops = 5-min grid
+  (coarser past `MAX_STEPS`) + everything clickable. `at_moment` / `gauges_at` bisect because of this.
+- Tests: `tests/test_event_timeline.py`, `tests/test_timeline_export.py`. Not done: power lane (collection is
+  off), a PDF/PNG export, narrowing an event to an area.
 
 ## Significant events — /incidents (built 2026-12-29)
 - **`/incidents`** (public, Map menu; `app/pages/incidents.py`, model `app/incident_events.py`): every

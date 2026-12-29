@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+:root { --bg:#0f141b; --panel:#161c26; --text:#e8eaed; --muted:#a3abb5; --border:#2a3340; --accent:#4ea1ff; --on:#1a2c44; color-scheme:dark; }
+:root.light { --bg:#f5f6f8; --panel:#fff; --text:#1b1f24; --muted:#5f6368; --border:#d8dce2; --accent:#1a73e8; --on:#dbe8fc; color-scheme:light; }
+* { box-sizing:border-box; }
+body { margin:0; padding:22px 24px 28px; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif; }
+h1 { margin:0 0 4px; font-size:26px; line-height:1.2; }
+h2 { margin:0; font-size:16px; }
+.muted { color:var(--muted); }
+.small { font-size:12px; }
+.top { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:14px 24px; margin-bottom:16px; }
+.top > :first-child { flex:1 1 420px; min-width:0; }
+.row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+button, select { font:inherit; min-height:40px; padding:0 14px; border:1px solid var(--border); border-radius:8px; background:var(--panel); color:var(--text); cursor:pointer; }
+button[aria-pressed=false] { color:var(--muted); }
+button[aria-pressed=true] { background:var(--on); border-color:var(--accent); }
+button:hover { border-color:var(--accent); }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; }
+.scroll { overflow-x:auto; padding:6px; }
+#chart { position:relative; min-width:1150px; }
+#line { position:absolute; width:1.5px; margin-left:-.75px; background:var(--text); pointer-events:none; }
+#flag { position:absolute; transform:translateX(-50%); padding:4px 8px; border-radius:5px; background:var(--text); color:var(--bg); font-weight:700; font-size:13px; white-space:nowrap; pointer-events:none; }
+#seek { display:block; height:24px; margin:0 0 4px; accent-color:var(--accent); cursor:pointer; }
+#play { min-width:92px; }
+.controls { padding:10px 12px; margin:14px 0; position:sticky; top:0; z-index:5; }
+.knew { padding:16px 18px; }
+#facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px 24px; margin:12px 0 14px; font-size:13px; }
+#facts b { display:block; font-size:19px; line-height:1.25; margin-bottom:2px; }
+summary { cursor:pointer; margin-top:10px; }
+#changes button { display:block; width:100%; min-height:0; padding:6px 8px; border:0; background:none; text-align:left; border-radius:6px; }
+#changes button:hover { background:var(--bg); }
+#changes i { font-style:normal; font-size:12px; color:#0b0b0b; margin:0 8px; padding:1px 7px; border-radius:4px; }
+@media (max-width:600px) { body { padding:14px 12px 20px; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <div><h1>Event timeline</h1><div id="meta" class="muted"></div></div>
+  <div class="row"><span id="groups" class="row" role="group" aria-label="Lanes"></span><button id="theme" type="button">Light / dark</button></div>
+</div>
+<div class="panel scroll"><div id="chart"><div id="plot"></div><div id="line"></div><div id="flag"></div>
+  <input id="seek" type="range" min="0" step="1" aria-label="Time in the event"></div></div>
+<div class="panel controls row">
+  <button id="play" type="button">▶ Play</button>
+  <button type="button" data-skip="-60">−1 h</button><button type="button" data-skip="-15">−15 min</button>
+  <button type="button" data-skip="15">+15 min</button><button type="button" data-skip="60">+1 h</button>
+  <label>Speed <select id="speed"><option value="15">15 min a second</option><option value="60" selected>1 hour a second</option><option value="180">3 hours a second</option><option value="720">12 hours a second</option></select></label>
+</div>
+<div class="panel knew">
+  <h2 id="when"></h2>
+  <div id="facts"></div>
+  <div id="counts" class="muted small"></div>
+  <details><summary>Changes up to this moment</summary><div id="changes"></div></details>
+</div>
+<p class="muted small">Click anything on the chart to go to when it started. Keys: Space plays, arrows move 15 min (with Shift, 1 h), Home and End.</p>
+<script>{{PLOTLY_JS}}</script>
+<script type="application/json" id="timeline-data">{{TIMELINE_DATA}}</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("timeline-data").textContent);
+const $ = id => document.getElementById(id);
+const [ML, MR, MT, MB] = D.margin;
+const plot = $("plot"), seek = $("seek");
+// Wall-clock times held as UTC, so every viewer's laptop shows the event's own clock.
+const T0 = Date.parse(D.start + "Z");
+const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const two = n => String(n).padStart(2, "0");
+function clock(t) {
+  const d = new Date(T0 + t * 60000);
+  return `${DAYS[d.getUTCDay()]} ${two(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+}
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+// ---- chart -------------------------------------------------------------
+let on = new Set(D.on), theme = "dark";
+const axis = i => i ? String(i + 1) : "";
+// The server drew every lane; a switched-off one is taken out here and the rest
+// are stacked again. Community warnings always show, so its time axis is the
+// one everything drawn across all lanes hangs from.
+const HOME = "x" + axis(D.lanes.findIndex(l => l[0] === "warnings"));
+function draw() {
+  const shown = new Set(D.always);
+  D.groups.forEach(([k, , lanes]) => { if (on.has(k)) lanes.forEach(l => shown.add(l)); });
+  const src = structuredClone(D.figs[theme]), layout = src.layout;
+  const keep = D.lanes.map((l, i) => [l[0], l[1], i]).filter(l => shown.has(l[0]));
+  const px = keep.reduce((s, l) => s + l[1], 0) + D.gap * (keep.length - 1);
+  const top = {}, axes = new Set();
+  let y = 0;
+  D.lanes.forEach((_, i) => { delete layout["xaxis" + axis(i)].matches; });
+  keep.forEach(([key, h, i]) => {
+    axes.add("y" + axis(i));
+    top[key] = 1 - y / px;
+    layout["yaxis" + axis(i)].domain = [Math.max(0, 1 - (y + h) / px), top[key]];
+    y += h + D.gap;
+  });
+  D.lanes.forEach((l, i) => {
+    if (!shown.has(l[0])) { delete layout["xaxis" + axis(i)]; delete layout["yaxis" + axis(i)]; }
+  });
+  const across = o => { if (o.xref === "x") o.xref = HOME; return o; };
+  // The first of each is the page's own marker; this file moves its own.
+  layout.shapes = layout.shapes.slice(1).filter(s => s.yref === "paper" || axes.has(s.yref)).map(across);
+  layout.annotations = layout.annotations.slice(1).filter(a => !a.name || a.name in top).map(a => {
+    if (a.name) a.y = top[a.name];
+    return across(a);
+  });
+  layout.height = px + MT + MB;
+  delete layout.width;
+  const data = src.data.filter(t => axes.has(t.yaxis || "y"));
+  $("line").style.top = MT + "px";
+  $("line").style.height = px + "px";
+  $("flag").style.top = MT + px + "px";
+  document.documentElement.classList.toggle("light", theme === "light");
+  return Plotly.react(plot, data, layout, {displayModeBar: false, responsive: true});
+}
+
+// ---- the moment --------------------------------------------------------
+let now = D.open, shownWords = -1, shownChanges = -1;
+function stop(t) {             // index of the last stop at or before t
+  let lo = 0, hi = D.moments.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (D.moments[mid] <= t) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+function go(t) {
+  const i = stop(Math.min(Math.max(t, 0), D.minutes));
+  now = D.moments[i];
+  const left = `calc(${ML}px + (100% - ${ML + MR}px) * ${now / D.minutes})`;
+  $("line").style.left = $("flag").style.left = left;
+  $("flag").style.transform = now / D.minutes > 0.94 ? "translateX(-100%)" : "";
+  $("flag").textContent = clock(now);
+  seek.value = now;
+  seek.setAttribute("aria-valuetext", clock(now));
+  $("when").textContent = `At ${clock(now)} we knew`;
+  if (D.index[i] !== shownWords) {
+    shownWords = D.index[i];
+    const [facts, counts] = D.words[shownWords];
+    $("facts").replaceChildren(...facts.map(([a, b]) => {
+      const d = el("div"); d.append(el("b", a), el("span", b, "muted")); return d;
+    }));
+    $("counts").textContent = counts;
+  }
+  const n = D.changes.filter(c => c[0] <= now).length;
+  if (n !== shownChanges) {
+    shownChanges = n;
+    $("changes").replaceChildren(...(n ? D.changes.slice(0, n).reverse().map(c => {
+      const b = el("button"), tag = el("i", c[1]);
+      b.type = "button";
+      tag.style.background = c[2];
+      b.append(el("b", clock(c[0])), tag, c[3]);
+      b.onclick = () => { pause(); go(c[0]); };
+      return b;
+    }) : [el("div", "No changes recorded by this moment.", "muted")]));
+  }
+}
+
+// ---- playing -----------------------------------------------------------
+let frame = 0, last = 0, at = 0;
+function pause() { cancelAnimationFrame(frame); frame = 0; $("play").textContent = "▶ Play"; }
+function tick(ms) {
+  at += Math.min(ms - last, 250) / 1000 * Number($("speed").value);
+  last = ms;
+  go(at);
+  if (at >= D.minutes) pause(); else frame = requestAnimationFrame(tick);
+}
+function toggle() {
+  if (frame) return pause();
+  at = now >= D.minutes ? 0 : now;
+  last = performance.now();
+  $("play").textContent = "❚❚ Pause";
+  frame = requestAnimationFrame(tick);
+}
+function skip(by) {
+  // Never stuck on a stop that is coarser than the skip.
+  const t = now + by, i = stop(Math.max(t, 0));
+  pause();
+  go(by > 0 && D.moments[i] <= now ? D.moments[Math.min(i + 1, D.moments.length - 1)] : t);
+}
+
+$("meta").replaceChildren(...D.meta.map((line, i) => el("div", line, i ? "small" : "")));
+$("groups").replaceChildren(...D.groups.map(([k, label]) => {
+  const b = el("button", label);
+  b.type = "button";
+  b.setAttribute("aria-pressed", on.has(k));
+  b.onclick = () => {
+    on.has(k) ? on.delete(k) : on.add(k);
+    b.setAttribute("aria-pressed", on.has(k));
+    draw();
+  };
+  return b;
+}));
+$("theme").onclick = () => { theme = theme === "dark" ? "light" : "dark"; draw(); };
+$("play").onclick = toggle;
+document.querySelectorAll("[data-skip]").forEach(b => { b.onclick = () => skip(Number(b.dataset.skip)); });
+// 8px each side: a range input's handle stops half its width short of the ends.
+seek.max = D.minutes;
+seek.style.marginLeft = ML - 8 + "px";
+seek.style.width = `calc(100% - ${ML + MR - 16}px)`;
+seek.oninput = () => { pause(); go(Number(seek.value)); };
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "SELECT") return;
+  if (e.key === " " && /^(BUTTON|SUMMARY)$/.test(e.target.tagName)) return;
+  const act = {" ": toggle, ArrowLeft: () => skip(e.shiftKey ? -60 : -15),
+               ArrowRight: () => skip(e.shiftKey ? 60 : 15),
+               Home: () => { pause(); go(0); }, End: () => { pause(); go(D.minutes); }}[e.key];
+  if (act) { e.preventDefault(); act(); }
+});
+draw().then(() => plot.on("plotly_click", e => {
+  const t = e.points[0] && e.points[0].customdata;
+  if (t != null) { pause(); go(t); }
+}));
+go(D.open);
+</script>
+</body>
+</html>
