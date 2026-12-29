@@ -45,6 +45,8 @@ FLOOD_WALL_PATH = WALL_PATH + "/flood"
 FIRE_WALL_PATH = WALL_PATH + "/fire"
 # Admin-only simulated run of the fire wall (app/fire_demo.py).
 FIRE_WALL_TEST_PATH = FIRE_WALL_PATH + "/test"
+# The fire wall, rotating only through incidents the viewer picked.
+STAGE_WALL_PATH = WALL_PATH + "/stage"
 NEWS_WALL_PATH = WALL_PATH + "/news"
 STORM_WALL_PATH = WALL_PATH + "/storm"
 # Admin-only simulated run of the storm wall (app/storm_demo.py).
@@ -54,7 +56,8 @@ STORM_WALL_TEST_PATH = STORM_WALL_PATH + "/test"
 # the factory later is never unreachable from the console layout.
 NAV_GROUPS = [
     ("Situation", ["/", "/feed", "/briefing", "/stats", WALL_PATH, FLOOD_WALL_PATH,
-                   FIRE_WALL_PATH, STORM_WALL_PATH, NEWS_WALL_PATH]),
+                   FIRE_WALL_PATH, STAGE_WALL_PATH, STORM_WALL_PATH,
+                   NEWS_WALL_PATH]),
     ("Map", ["/map", "/incidents", "/replay", "/timeline"]),
     ("Hazards", ["/flood", "/fire", "/weather", "/storm", "/roads", "/pager",
                  "/power"]),
@@ -163,6 +166,8 @@ def controls():
             dcc.Link("Open the flood wall →", href=FLOOD_WALL_PATH,
                      className="display-panel-link"),
             dcc.Link("Open the fire wall →", href=FIRE_WALL_PATH,
+                     className="display-panel-link"),
+            dcc.Link("Open the stage board →", href=STAGE_WALL_PATH,
                      className="display-panel-link"),
             dcc.Link("Open the storm wall →", href=STORM_WALL_PATH,
                      className="display-panel-link"),

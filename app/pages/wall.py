@@ -21,6 +21,7 @@ SCENARIOS = [
     (shell.WALL_PATH, "All hazards"),
     (shell.FLOOD_WALL_PATH, "Flood"),
     (shell.FIRE_WALL_PATH, "Fire"),
+    (shell.STAGE_WALL_PATH, "Stage"),
     (shell.STORM_WALL_PATH, "Storm"),
     (shell.NEWS_WALL_PATH, "Newsroom"),
 ]
@@ -84,7 +85,7 @@ def header(path, stale_id, extra=None):
     ], className="wall-head")
 
 
-def map_style_option(id_):
+def map_style_option(id_, persistence=True):
     """The "Map" choice every wall's Options carries: light / dark / follow
     the theme / Melbourne sunrise-sunset (app/basemap.py). Per browser and per
     wall, like the rest of a wall's options."""
@@ -92,7 +93,7 @@ def map_style_option(id_):
         html.Div("Map", className="display-panel-label"),
         dcc.RadioItems(id=id_, options=basemap.options(),
                        value=basemap.DEFAULT_MODE, className="display-options",
-                       persistence=True, persistence_type="local"),
+                       persistence=persistence, persistence_type="local"),
     ]
 
 

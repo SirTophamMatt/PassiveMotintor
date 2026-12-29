@@ -22,7 +22,7 @@ from app.pages import (admin, analytics as analytics_page,
                        pager as pager_page,
                        power,
                        replay as replay_page, roads as roads_page,
-                       settings, station, stats as stats_page,
+                       settings, stage_wall, station, stats as stats_page,
                        storm as storm_page, timeline as timeline_page,
                        unified as unified_page, wall as wall_page, weather)
 
@@ -45,6 +45,8 @@ PUBLIC_PAGES = [
     (shell.FLOOD_WALL_PATH, "Flood Wall", flood_wall),
     # Fire scenario wall: map-first, focused on one area of operation at a time.
     (shell.FIRE_WALL_PATH, "Fire Wall", fire_wall),
+    # The fire wall, rotating only through the incidents the viewer picked.
+    (shell.STAGE_WALL_PATH, "Stage Board", stage_wall),
     # Storm scenario wall: weather-related SES jobs linked into areas of operation.
     (shell.STORM_WALL_PATH, "Storm Wall", storm_wall),
     # Newsroom-style wall: BREAKING / UPDATE! takeovers from the Intelligence Feed.
