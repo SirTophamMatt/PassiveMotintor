@@ -55,7 +55,7 @@ STORM_WALL_TEST_PATH = STORM_WALL_PATH + "/test"
 NAV_GROUPS = [
     ("Situation", ["/", "/feed", "/briefing", "/stats", WALL_PATH, FLOOD_WALL_PATH,
                    FIRE_WALL_PATH, STORM_WALL_PATH, NEWS_WALL_PATH]),
-    ("Map", ["/map", "/incidents", "/replay"]),
+    ("Map", ["/map", "/incidents", "/replay", "/timeline"]),
     ("Hazards", ["/flood", "/fire", "/weather", "/storm", "/roads", "/pager",
                  "/power"]),
     ("Tools", ["/intel", "/admin", "/analytics", "/settings", "/import"]),

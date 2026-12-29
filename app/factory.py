@@ -23,7 +23,7 @@ from app.pages import (admin, analytics as analytics_page,
                        power,
                        replay as replay_page, roads as roads_page,
                        settings, station, stats as stats_page,
-                       storm as storm_page,
+                       storm as storm_page, timeline as timeline_page,
                        unified as unified_page, wall as wall_page, weather)
 
 log = logging.getLogger(__name__)
@@ -54,6 +54,8 @@ PUBLIC_PAGES = [
     (incidents.PATH, "Incidents", incidents),
     # After the live map: same layers, same renderers, moved back in time.
     ("/replay", "Event Replay", replay_page),
+    # The same events as lanes over time: what led to what.
+    (timeline_page.PATH, "Event Timeline", timeline_page),
     ("/flood", "Flood Monitor", flood),
     ("/fire", "Fire / Incidents", fire),
     ("/weather", "Weather Warnings", weather),

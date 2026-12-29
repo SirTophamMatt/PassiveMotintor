@@ -778,6 +778,27 @@ reaching for live data would leave the replay map empty.
   split into **Warnings** and **Fires & incidents** (`split_warnings`), and its legend is not clickable.
   Hiding warnings never changes the counts.
 
+## Event Timeline — /timeline (built 2026-12-29)
+- **What led to what in one event** (public, Map menu; model `app/event_timeline.py`, UI-free; page
+  `app/pages/timeline.py`). Lanes over one clock: BoM warnings (tick = reissue), community warnings by
+  level, rain (wettest station per bucket), gauges that reached Minor, active fires, SES requests,
+  weather-related road closures, Major/Critical feed entries. `/timeline?event=<tag id>` opens one.
+- **The marker** moves by slider, a click on the chart (goes to that item's START) or a change in the
+  list; the cards say what was known then. "—" = not being recorded then, never 0. Warning levels and
+  flood classes are never summed. Warning cards are the RECORDED counts (`fire_timeseries`); the lane is
+  the journal's reconstruction, so the two can differ.
+- Reuses `replay_export` (journal, roads rule, feed), `stats` (SES = RFA, duplicates removed). Statewide,
+  also for a significant event's tag. Lanes are capped (8 / 10 / 10 rows) and say what is left out; an
+  event over `MAX_DAYS` (45) shows its last 45 days. Buckets 1 h / 3 h / 1 day at 7 / 21 days.
+- **Flood query:** goes `flood_levels` -> the station/timestamp expression index. The unary `+` in
+  `LOWER(TRIM(..)) = +l.station_key` is load-bearing: comparing with a TEXT column stops SQLite using the
+  index and it scans every reading (a test checks the plan). 0.07 s for 4 days in 1.4 M readings.
+- Cached per event for all viewers: 10 min, 2 min while ongoing (the page refreshes every 2 min).
+- One callback draws the figure AND sets the slider, so the marker cannot be stale; moving it is a `Patch`
+  of `layout.shapes[0]`. `uirevision` includes the lane list, or a y range lands on another lane.
+- Tests: `tests/test_event_timeline.py`. Not done: power lane (collection is off), a PDF/PNG export,
+  narrowing an event to an area.
+
 ## Significant events — /incidents (built 2026-12-29)
 - **`/incidents`** (public, Map menu; `app/pages/incidents.py`, model `app/incident_events.py`): every
   incident on record (warnings, burn areas and Total Fire Bans excluded), 50 a page, newest first, with
