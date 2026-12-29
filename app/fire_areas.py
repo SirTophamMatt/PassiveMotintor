@@ -39,7 +39,8 @@ import numpy as np
 import pandas as pd
 
 from app import database, incident_links
-from app.modules.fire.data import FIRE_BAN_SQL as _FIRE_BAN_SQL
+from app.modules.fire.data import (FIRE_BAN_ID_SQL as _FIRE_BAN_ID_SQL,
+                                   FIRE_BAN_SQL as _FIRE_BAN_SQL)
 
 log = logging.getLogger(__name__)
 
@@ -178,7 +179,7 @@ def _dt(value):
 # --------------------------------------------------------------------------- #
 # Recording (called by the fire collector)
 # --------------------------------------------------------------------------- #
-# A Total Fire Ban (a whole district's polygon) is never a fire polygon: see
+# A Total Fire Ban or Fire Danger Rating (whole districts' polygon) is never a fire polygon: see
 # `fire_data.is_fire_ban`.
 _FIRE_POLYGON_SQL = (
     "SELECT source_id, geometry FROM fire_incidents "
@@ -387,7 +388,8 @@ def _link_predecessors(out, fresh, ids, cutoff):
     replacing a fire's mapped area under a new id. Diffed only against itself
     it is just a baseline and its growth is invisible, so compare it with the
     polygon it replaced — one no longer current, last recorded before the new
-    one appeared, that overlaps it most."""
+    one appeared, that overlaps it most. A district-wide declaration recorded
+    before the scraper left them out would overlap everything: never one."""
     marks = ",".join("?" * len(ids))
     since = cutoff - timedelta(hours=PREDECESSOR_LOOKBACK_HOURS)
     cands = database.read_df(
@@ -395,7 +397,7 @@ def _link_predecessors(out, fresh, ids, cutoff):
         "  SELECT source_id, recorded_at, geometry, area_ha, ROW_NUMBER() OVER ("
         "    PARTITION BY source_id ORDER BY recorded_at DESC, id DESC) AS rn"
         f"  FROM fire_area_history WHERE source_id NOT IN ({marks})"
-        "   AND recorded_at >= ?) WHERE rn = 1",
+        f"   AND recorded_at >= ? AND NOT {_FIRE_BAN_ID_SQL}) WHERE rn = 1",
         [*ids, _stamp(since)])
     if cands.empty:
         return

@@ -1610,7 +1610,13 @@ what should I be watching* — and is useful **on its own, before anyone generat
   `latest_counts` / `categories`, `fire_areas._FIRE_POLYGON_SQL`, `stats._INCIDENT_SQL`, the ticker
   log, `/api` (`_vic_emergency`), `replay.fire_at` and the replay export. `fire_timeseries` rows
   from that day keep their recorded counts (+1 fire per district under a TFB).
-- Real feature: `tests/fixtures/osom_tfb_mallee_20261203.json`. Tests: `tests/test_fire_ban.py`.
+- **Fire Danger Ratings too (2026-12-29).** On the first CATASTROPHIC day the same thing came in under
+  another feed: `sourceFeed` `cfa-fdr`, id `fdr/<District>/<dd-mm-yyyy>`, `category2` "Fire Danger
+  Rating", status "CATASTROPHIC", one feature for South West + Wimmera + Mallee = **10.8 M ha**.
+  `is_fire_ban` / `FIRE_BAN_SQL` now mean either declaration. District shapes already recorded in
+  `fire_area_history` are never a burn area's predecessor (`FIRE_BAN_ID_SQL`).
+- Real features: `tests/fixtures/osom_tfb_mallee_20261203.json`,
+  `osom_fdr_catastrophic_20261229.json`. Tests: `tests/test_fire_ban.py`.
 - Not done: a TFB-districts map layer (would need the feature stored somewhere other than
   `fire_incidents`).
 
