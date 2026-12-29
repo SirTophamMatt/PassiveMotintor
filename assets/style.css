@@ -1519,11 +1519,28 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .inc-message:not(:empty) { margin-top: 10px; font-weight: 600; }
 
 /* ---- Event Timeline (/timeline) ---- */
-.tl-lanes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; }
-.tl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 18px; }
-.tl-scroll { overflow-x: auto; }
-.tl-chart { min-width: 760px; }
-/* The marker's time is written under the chart; Dash 4's minutes box is noise. */
+.tl-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+    gap: 14px 24px; margin-bottom: 16px; }
+.tl-title { flex: 1 1 420px; min-width: 0; }
+.tl-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tl-event { width: 280px; max-width: 100%; }
+.tl-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.tl-chips label { display: inline-flex !important; align-items: center; min-height: 40px; padding: 0 14px;
+    margin: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel);
+    color: var(--muted); cursor: pointer; }
+.tl-chips label:has(input:checked) { border-color: var(--accent); color: var(--text);
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg-panel)); }
+.tl-chips label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tl-chips input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.tl-scroll { overflow-x: auto; margin-bottom: 14px; }
+.tl-chips, .tl-slider { --Dash-Fill-Interactive-Strong: var(--accent); }
+.tl-chart { min-width: 1150px; }
+/* The marker carries its own time; Dash 4's minutes box is noise. */
 .tl-slider input { display: none; }
-.kpi-row.tl-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-@media (max-width: 800px) { .kpi-row.tl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 18px; }
+.tl-knew { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 24px;
+    margin-top: 12px; font-size: 13px; }
+.tl-fact { font-size: 19px; font-weight: 700; line-height: 1.25; margin-bottom: 2px; }
+.tl-counts { margin-top: 14px; font-size: 12px; }
+.tl-more { margin-top: 10px; font-size: 13px; }
+.tl-more summary { cursor: pointer; }

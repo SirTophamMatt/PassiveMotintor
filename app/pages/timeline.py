@@ -24,45 +24,50 @@ PATH = "/timeline"
 REFRESH_MS = 120_000
 LIST_LIMIT = 12
 
-LANES = [("bom", "BoM warnings"), ("warnings", "Community warnings"),
-         ("rain", "Rain"), ("gauges", "River gauges"), ("fires", "Active fires"),
-         ("ses", "SES requests"), ("roads", "Road closures"),
-         ("changes", "What changed")]
-SERIES = "#4e8fd9"        # reads on both themes; never a warning colour
+# (switch, label, lanes it shows). Community warnings and What changed always show.
+GROUPS = [("weather", "Weather", ("bom", "rain")), ("rivers", "Rivers", ("gauges",)),
+          ("response", "Response", ("ses", "roads")), ("fires", "Fires", ("fires",))]
+DEFAULT_GROUPS = ["weather", "rivers", "response"]
+LANES = ["bom", "warnings", "rain", "gauges", "fires", "ses", "roads", "changes"]
+ALWAYS = ("warnings", "changes")
+
 BOM = "#7d8ba0"
 CLASS_NAMES = {1: "Minor", 2: "Moderate", 3: "Major"}
 CLASS_COLOURS = {1: "#e6c700", 2: "#ff7f0e", 3: "#d62728"}
-ROW_PX, COLUMN_PX, MARKER_PX, GAP_PX = 24, 84, 34, 40
-MARGIN_L, MARGIN_R = 210, 24
+INK = "#0b0b0b"           # text on a warning colour
+FONT = "Segoe UI, system-ui, sans-serif"
+ROW_PX, COLUMN_PX, CHANGES_PX, EMPTY_PX, GAP_PX = 25, 78, 120, 34, 24
+MARGIN_L, MARGIN_R, MARGIN_T, MARGIN_B = 200, 24, 34, 40
+# The plot is at least this wide (.tl-chart min-width less the margins), so a
+# label that fits here fits on every screen.
+PLOT_PX = 920
+LETTER_PX = 6.8
 MIN = 60_000              # ms in a minute
 
 
 def layout():
     return html.Div([
-        html.H2("Event Timeline"),
         html.Div([
             html.Div([
-                html.H4("Event"),
-                dcc.Dropdown(id="tl-event", className="dropdown",
+                html.H2("Event timeline", style={"margin": "0 0 4px"}),
+                html.Div("Select an event to begin.", id="tl-meta", className="muted"),
+            ], className="tl-title"),
+            html.Div([
+                dcc.Dropdown(id="tl-event", className="dropdown tl-event",
                              placeholder="Select a tagged event…",
                              options=[{"label": label, "value": value} for label, value
                                       in replay_data.event_options()]),
-                html.Div(id="tl-meta", className="muted",
-                         style={"marginTop": "8px", "fontSize": "12px"}),
-            ], className="panel link-filters"),
-            html.Div([
-                html.H4("Lanes"),
-                dcc.Checklist(id="tl-lanes",
-                              options=[{"label": " " + n, "value": k} for k, n in LANES],
-                              value=[k for k, _ in LANES], persistence=True,
-                              persistence_type="local", className="tl-lanes"),
-            ], className="panel"),
-        ], className="panel-row"),
+                dcc.Checklist(id="tl-groups",
+                              options=[{"label": n, "value": k} for k, n, _ in GROUPS],
+                              value=DEFAULT_GROUPS, persistence=True,
+                              persistence_type="local", className="tl-chips"),
+            ], className="tl-controls link-filters"),
+        ], className="tl-top"),
         # Chart and slider scroll sideways together on a phone; the slider is
         # inset by the chart's own margins, so its handle sits under the marker.
         html.Div(html.Div([
             dcc.Graph(id="tl-graph", figure=_empty(True, "Select an event to begin."),
-                      config={"displaylogo": False, "displayModeBar": "hover"}),
+                      config={"displayModeBar": False}),
             html.Div(dcc.Slider(id="tl-slider", min=0, max=1,
                                 step=replay_page.STEP_MINUTES, value=0, marks=None,
                                 updatemode="mouseup"),
@@ -70,14 +75,15 @@ def layout():
                      style={"padding": "0 %dpx 0 %dpx" % (MARGIN_R, MARGIN_L)}),
         ], className="tl-chart"), className="graph-card tl-scroll"),
         html.Div([
-            html.H3(id="tl-when", style={"margin": "0"}),
-            html.A("See this event on the map", id="tl-replay", href="/replay",
-                   className="map-key-link"),
-        ], className="tl-head"),
-        html.Div(id="tl-kpis", className="kpi-row tl-kpis"),
-        html.Div([
-            html.H4("Latest changes up to this moment", style={"marginTop": 0}),
-            html.Div(id="tl-changes"),
+            html.Div([
+                html.H4(id="tl-when", style={"margin": "0"}),
+                html.A("See this event on the map", id="tl-replay", href="/replay",
+                       className="map-key-link"),
+            ], className="tl-head"),
+            html.Div(id="tl-knew", className="tl-knew"),
+            html.Div(id="tl-counts", className="muted tl-counts"),
+            html.Details([html.Summary("Changes up to this moment"),
+                          html.Div(id="tl-changes")], className="tl-more"),
         ], className="panel"),
         dcc.Interval(id="tl-tick", interval=REFRESH_MS),
     ])
@@ -114,22 +120,81 @@ def _per(bucket):
 
 
 def _title(m, key):
+    """(lane name, what it is) for the left-hand column."""
     per = _per(m["bucket"])
-    title = {
-        "bom": "BoM warnings <i>(a tick is a reissue)</i>",
-        "warnings": "Community warnings, by level",
-        "rain": "Rain, mm per %s at the wettest station" % per,
-        "gauges": "River gauges that reached Minor",
-        "fires": "Active fires, statewide",
-        "ses": "SES requests per %s, statewide" % per,
-        "roads": "Road closures open <i>(flooding, weather, trees)</i>",
-        "changes": "What changed <i>(major and critical feed entries)</i>",
+    name, sub = {
+        "bom": ("BoM warnings", "each reissue is a tick"),
+        "warnings": ("Community warnings", "by level, over time"),
+        "rain": ("Rain, mm per %s" % per, "wettest AWS station"),
+        "gauges": ("River gauges", "coloured from Minor up"),
+        "fires": ("Active fires", "statewide"),
+        "ses": ("SES requests per %s" % per, "VicEmergency incidents"),
+        "roads": ("Road closures open", "flooding, weather, trees"),
+        "changes": ("What changed", "Intelligence Feed, major"),
     }[key]
     if key in ("bom", "warnings", "gauges"):
         more = _shown(m, key)[1]
         if more:
-            title += " · %d more not shown" % more
-    return title
+            sub += "<br>%d more not shown" % more
+    return name, sub
+
+
+def lanes_for(groups):
+    on = set(ALWAYS).union(*[lanes for k, _, lanes in GROUPS if k in (groups or [])])
+    return [k for k in LANES if k in on]
+
+
+def _px(m, minutes):
+    return minutes / m["minutes"] * PLOT_PX
+
+
+def _width(text):
+    return len(text) * LETTER_PX + 14
+
+
+def _place(title):
+    """'Wangaratta and surrounds, …' -> 'Wangaratta and surrounds'."""
+    return _short(str(title).split(",")[0], 28)
+
+
+def _gauge_names(gauges):
+    """The town each gauge is at; the whole name where two share a town."""
+    towns = [re.split(r"\s+at\s+", g["name"], maxsplit=1, flags=re.I)[-1] for g in gauges]
+    return [_short(t if towns.count(t) == 1 else g["name"], 34)
+            for t, g in zip(towns, gauges)]
+
+
+def _ticks(m):
+    """[(minute, label, is_day)] on the clock: 3 h, 12 h, or whole days apart."""
+    days = m["minutes"] / 1440
+    step = 180 if days <= 1.5 else 720 if days <= 5 else 1440 * max(1, round(days / 10 + 0.4))
+    midnight = m["start"].replace(hour=0, minute=0, second=0, microsecond=0)
+    t = -int((m["start"] - midnight).total_seconds() // 60)
+    out = []
+    while t < m["minutes"]:
+        if t >= 0:
+            when = m["start"] + timedelta(minutes=t)
+            day = when.hour == 0
+            out.append((t, when.strftime("%a %d %b" if day else "%H:%M"), day))
+        t += step
+    return out
+
+
+def _captions(m, entries, rows=4):
+    """{index: row} of the change labels that fit without touching: critical
+    first, then in time order. The rest keep their dot and hover."""
+    taken, out = [[] for _ in range(rows)], {}
+    for i in sorted(range(len(entries)), key=lambda i: (-entries[i]["sev"], entries[i]["t"])):
+        x0 = _px(m, max(entries[i]["t"], 0))
+        x1 = x0 + _width(_short(entries[i]["h"], 44))
+        if x1 > PLOT_PX + MARGIN_R:
+            continue
+        for row in range(rows):
+            if all(x1 < a or x0 > b for a, b in taken[row]):
+                taken[row].append((x0, x1))
+                out[i] = row
+                break
+    return out
 
 
 def _has_data(m, key):
@@ -145,18 +210,24 @@ def _has_data(m, key):
 
 
 def figure(m, lanes, dark, minute):
-    keys = [k for k, _ in LANES if k in (lanes or [])]
-    if not keys:
-        return _empty(dark, "No lanes selected.")
-    heights = [ROW_PX * max(len(_shown(m, k)[0]), 1) + 8 if k in ("bom", "warnings", "gauges")
-               else MARKER_PX if k == "changes" or not _has_data(m, k) else COLUMN_PX
-               for k in keys]
+    keys = [k for k in LANES if k in lanes]
+    text, muted, accent = (("#e8eaed", "#a3abb5", "#4ea1ff") if dark
+                           else ("#1b1f24", "#5f6368", "#1a73e8"))
+    line, base = (("#2a3340", "#3b4655") if dark else ("#e1e5ea", "#b9c0c9"))
+    track = "#1f2937" if dark else "#e9edf2"
+
+    def height(k):
+        if not _has_data(m, k):
+            return EMPTY_PX
+        if k in ("bom", "warnings", "gauges"):
+            return max(ROW_PX * len(_shown(m, k)[0]), EMPTY_PX)
+        return CHANGES_PX if k == "changes" else COLUMN_PX
+    heights = [height(k) for k in keys]
     plot = sum(heights) + GAP_PX * (len(keys) - 1)
-    fig = make_subplots(rows=len(keys), cols=1, shared_xaxes=True,
-                        row_heights=heights,
-                        vertical_spacing=GAP_PX / plot if len(keys) > 1 else 0,
-                        subplot_titles=[_title(m, k) for k in keys])
-    fig.update_annotations(x=0, xanchor="left", font_size=13)
+    fig = make_subplots(rows=len(keys), cols=1, shared_xaxes=True, row_heights=heights,
+                        vertical_spacing=GAP_PX / plot if len(keys) > 1 else 0)
+    ui.apply_theme(fig, dark)
+    shapes, notes = [_marker(m, minute, dark)], [_flag(m, minute, dark)]
 
     def at(t):
         return m["start"] + timedelta(minutes=t)
@@ -164,81 +235,153 @@ def figure(m, lanes, dark, minute):
     def when(t):
         return at(t).strftime("%a %d %b %H:%M")
 
-    def bars(row, spans, colour, name=None):
-        """spans: [(y, t0, t1, hover)]; a click seeks to the bar's start."""
+    def write(row, points, position, colour=text, size=12):
+        """points: [(minute, y, text)]"""
+        fig.add_trace(go.Scatter(
+            x=[at(p[0]) for p in points], y=[p[1] for p in points], mode="text",
+            text=[p[2] for p in points], textposition=position, cliponaxis=False,
+            textfont=dict(size=size, color=colour), showlegend=False,
+            hoverinfo="skip"), row=row, col=1)
+
+    def rows_axis(row, n):
+        # A lone row keeps its thickness in a lane that is taller than one row.
+        spare = max(heights[row - 1] / ROW_PX - n, 0)
+        fig.update_yaxes(visible=False, range=[n - 0.5 + spare, -0.5], row=row, col=1)
+
+    def bars(row, spans, colour):
+        """spans: [(y, t0, t1, hover, label)]; a click seeks to the bar's start.
+        A bar stops a pixel short each side, so neighbours stay apart."""
+        nudge = m["minutes"] / PLOT_PX
         fig.add_trace(go.Bar(
-            orientation="h", y=[s[0] for s in spans], base=[at(s[1]) for s in spans],
-            x=[(s[2] - s[1]) * MIN for s in spans], width=0.72,
-            marker=dict(color=colour, line_width=0), showlegend=False,
+            orientation="h", y=[s[0] for s in spans],
+            base=[at(s[1] + nudge) for s in spans],
+            x=[max(s[2] - s[1] - 2 * nudge, nudge) * MIN for s in spans], width=0.8,
+            marker=dict(color=colour, line_width=0, cornerradius=4), showlegend=False,
             customdata=[s[1] for s in spans],
             hovertext=["%s<br>%s to %s" % (s[3], when(s[1]), when(s[2])) for s in spans],
-            hoverinfo="text", textposition="inside",
-            # Plotly shrinks a label to fit; one that would be unreadable is left
-            # to the hover (about 1,000 px of plot, 7 px a letter).
-            text=[name if name and (s[2] - s[1]) / m["minutes"] * 1000 > 7 * len(name)
-                  else "" for s in spans],
-            insidetextanchor="start", textangle=0,
-            textfont=dict(size=11, color="#ffffff" if colour == CLASS_COLOURS[3]
-                          else "#111111")), row=row, col=1)
+            hoverinfo="text", textposition="inside", insidetextanchor="start",
+            textangle=0, constraintext="none",
+            text=["<b>%s</b>" % s[4] if s[4] else "" for s in spans],
+            textfont=dict(size=12, color="#ffffff" if colour == CLASS_COLOURS[3] else INK)),
+            row=row, col=1)
 
-    def rows_axis(row, names):
-        fig.update_yaxes(tickmode="array", tickvals=list(range(len(names))),
-                         ticktext=[_short(n) for n in names], showgrid=False,
-                         range=[len(names) - 0.5, -0.5], row=row, col=1)
+    def rows_of(row, things, names, colours, words, hover, left_track=False):
+        """One row per thing. Its name goes before its first bar, else after its
+        last, else inside its longest one, so it never sits on another label."""
+        labels = {}
+        before, after, start = [], [], []
+        for i, (thing, name) in enumerate(zip(things, names)):
+            spans = thing["spans"]
+            for j, (a, b, v) in enumerate(spans):
+                word = words.get(v, "")
+                labels[i, j] = word if _px(m, b - a) > _width(word) else ""
+            if _px(m, spans[0][0]) > _width(name):
+                if left_track:
+                    start.append((0, i, " " + name))
+                else:
+                    before.append((spans[0][0], i, name + " "))
+            elif _px(m, m["minutes"] - spans[-1][1]) > _width(name):
+                after.append((spans[-1][1], i, " " + name))
+            else:
+                j = max(range(len(spans)), key=lambda j: spans[j][1] - spans[j][0])
+                word = words.get(spans[j][2], "")
+                both = "%s: %s" % (name, word) if word else name
+                room = _px(m, spans[j][1] - spans[j][0])
+                labels[i, j] = both if room > _width(both) else name if room > _width(name) \
+                    else labels[i, j]
+        for value, colour in colours.items():
+            spans = [(i, a, b, hover(thing, value), labels[i, j])
+                     for i, thing in enumerate(things)
+                     for j, (a, b, v) in enumerate(thing["spans"]) if v == value]
+            if spans:
+                bars(row, spans, colour)
+        for points, position in ((before, "middle left"), (after, "middle right"),
+                                 (start, "middle right")):
+            if points:
+                write(row, points, position, text if left_track else muted)
+        rows_axis(row, len(things))
 
-    def scale(row, values):
-        top = max([v for v in values if v is not None] or [0])
-        fig.update_yaxes(range=[0, max(top, 1) * 1.08], row=row, col=1)
+    def scale(row, points):
+        """Hide the axis; name the peak and draw the baseline instead."""
+        top = max(v for _, v in points)
+        t = next(t for t, v in points if v == top)
+        fig.update_yaxes(visible=False, range=[0, max(top, 1) * 1.3], row=row, col=1)
+        shapes.append(dict(type="line", xref="paper", x0=0, x1=1, yref=_axis(row),
+                           y0=0, y1=0, line=dict(color=base, width=1)))
+        edge = ("top right" if _px(m, t) < 40 else
+                "top left" if _px(m, t) > PLOT_PX - 40 else "top center")
+        write(row, [(t, top, "<b>peak %s</b>" % (("%.1f" % top).rstrip("0").rstrip(".")
+                                                 if isinstance(top, float) else top))], edge)
 
     def columns(row, buckets, unit):
         """buckets: [(t, value, extra)]"""
-        scale(row, [b[1] for b in buckets])
         half = m["bucket"] / 2
         fig.add_trace(go.Bar(
             x=[at(b[0] + half) for b in buckets], y=[b[1] for b in buckets],
-            width=m["bucket"] * MIN * 0.86, marker=dict(color=SERIES, line_width=0),
+            width=m["bucket"] * MIN * 0.82,
+            marker=dict(color=accent, line_width=0, cornerradius=2),
             showlegend=False, customdata=[b[0] for b in buckets],
             hovertext=["%s: %s %s%s" % (when(b[0]), b[1], unit, b[2]) for b in buckets],
             hoverinfo="text"), row=row, col=1)
+        scale(row, [(b[0] + half, b[1]) for b in buckets])
+
+    def area(row, points, unit, step=False):
+        fig.add_trace(go.Scatter(
+            x=[at(p[0]) for p in points], y=[p[1] for p in points], mode="lines",
+            line=dict(color=accent, width=2, shape="hv" if step else "linear"),
+            fill="tozeroy", fillcolor="rgba(78,161,255,0.16)", showlegend=False,
+            customdata=[p[0] for p in points],
+            hovertext=["%s: %s %s" % (when(p[0]), p[1], unit) for p in points],
+            hoverinfo="text"), row=row, col=1)
+        scale(row, [p for p in points if p[1] is not None])
+
+    for t, label, day in _ticks(m):
+        shapes.append(dict(type="line", xref="x", x0=at(t), x1=at(t), yref="paper",
+                           y0=0, y1=1, line=dict(color=line, width=1), layer="below"))
+        if _px(m, m["minutes"] - t) > _width(label) - MARGIN_R:
+            notes.append(dict(x=at(t), xref="x", y=1, yref="paper", yanchor="bottom",
+                              xanchor="left", yshift=6, showarrow=False,
+                              text="<b>%s</b>" % label if day else label,
+                              font=dict(size=13 if day else 12, color=text if day else muted)))
 
     for row, key in enumerate(keys, 1):
+        name, sub = _title(m, key)
+        top = fig.layout["yaxis" + ("" if row == 1 else str(row))].domain[1]
+        notes.append(dict(
+            x=0, xref="paper", xanchor="left", xshift=-MARGIN_L + 4, y=top, yref="paper",
+            yanchor="top", yshift=3, align="left", showarrow=False,
+            text="<b>%s</b><br><span style='font-size:12px;color:%s'>%s</span>"
+                 % (name, muted, sub), font=dict(size=14, color=text)))
         if not _has_data(m, key):
             fig.update_yaxes(visible=False, range=[0, 1], row=row, col=1)
-            fig.add_trace(go.Scatter(x=[at(m["minutes"] / 2)], y=[0.5], mode="text",
-                                     text=["None recorded"], showlegend=False,
-                                     hoverinfo="skip"), row=row, col=1)
+            write(row, [(0, 0.6, " None recorded")], "middle right", muted)
         elif key == "bom":
-            shown, _ = _shown(m, key)
-            bars(row, [(i, a, b, _short(w["title"], 90)) for i, w in enumerate(shown)
-                       for a, b, _v in w["spans"]], BOM)
+            shown = sorted(_shown(m, key)[0], key=lambda w: w["spans"][0][0])
+            rows_of(row, shown, [_short(w["title"], 60) for w in shown], {"active": BOM},
+                    {}, lambda w, _v: _short(w["title"], 90))
             ticks = [(i, t) for i, w in enumerate(shown) for t in w["reissues"]]
             fig.add_trace(go.Scatter(
-                x=[at(t) for _, t in ticks], y=[i for i, _ in ticks], mode="markers",
-                marker=dict(symbol="line-ns", size=10,
-                            line=dict(width=2, color="#ffffff")),
+                x=[at(t) for _, t in ticks], y=[i + 0.27 for i, _ in ticks], mode="markers",
+                marker=dict(symbol="line-ns", size=6, line=dict(width=2, color="#161c26")),
                 customdata=[t for _, t in ticks], showlegend=False,
                 hovertext=["Reissued %s" % when(t) for _, t in ticks],
                 hoverinfo="text"), row=row, col=1)
-            rows_axis(row, [w["title"] for w in shown])
         elif key == "warnings":
             shown, _ = _shown(m, key)
-            for level in fire_page.WARNING_KINDS:
-                spans = [(i, a, b, "%s: %s" % (level, _short(w["title"], 90)))
-                         for i, w in enumerate(shown)
-                         for a, b, v in w["spans"] if v == level]
-                if spans:
-                    bars(row, spans, fire_page.KIND_COLOURS[level], level)
-            rows_axis(row, [w["title"] for w in shown])
+            rows_of(row, shown, [_place(w["title"]) for w in shown],
+                    {k: fire_page.KIND_COLOURS[k] for k in fire_page.WARNING_KINDS},
+                    {k: k for k in fire_page.WARNING_KINDS},
+                    lambda w, v: "%s: %s" % (v, _short(w["title"], 90)))
         elif key == "gauges":
             shown, _ = _shown(m, key)
-            for cls, name in CLASS_NAMES.items():
-                spans = [(i, a, b, "%s: %s (peak %.2f m, %s)" % (
-                              _short(g["name"], 90), name, g["peak"], when(g["peak_t"])))
-                         for i, g in enumerate(shown)
-                         for a, b, v in g["spans"] if v == cls]
-                if spans:
-                    bars(row, spans, CLASS_COLOURS[cls], name)
-            rows_axis(row, [g["name"] for g in shown])
+            for i in range(len(shown)):
+                shapes.append(dict(type="rect", xref="paper", x0=0, x1=1, yref=_axis(row),
+                                   y0=i - 0.25, y1=i + 0.25, fillcolor=track, line_width=0,
+                                   layer="below"))
+            rows_of(row, shown, _gauge_names(shown), CLASS_COLOURS, CLASS_NAMES,
+                    lambda g, v: "%s: %s (peak %.2f m, %s)" % (
+                        _short(g["name"], 90), CLASS_NAMES[v], g["peak"], when(g["peak_t"])),
+                    left_track=True)
         elif key == "rain":
             columns(row, [(t, mm, " at %s" % _short(name)) for t, mm, name in m["rain"]
                           if mm is not None], "mm")
@@ -248,55 +391,62 @@ def figure(m, lanes, dark, minute):
                 counts[min(max(t, 0) // m["bucket"], len(counts) - 1)] += 1
             columns(row, [(i * m["bucket"], n, "") for i, n in enumerate(counts)], "requests")
         elif key == "roads":
-            steps = m["roads"] + [[m["minutes"], m["roads"][-1][1]]]
-            scale(row, [n for _, n in steps])
-            _line(fig, row, steps, at, when, "closures open", step=True)
+            area(row, m["roads"] + [[m["minutes"], m["roads"][-1][1]]], "closures open",
+                 step=True)
         elif key == "fires":
-            fires = _with_gaps(m["recorded"])
-            scale(row, [n for _, n in fires])
-            _line(fig, row, fires, at, when, "active fires")
+            area(row, _with_gaps(m["recorded"]), "active fires")
         elif key == "changes":
             entries = [c for c in m["changes"] if c["sev"] >= intel_feed.MAJOR]
+            fig.update_yaxes(visible=False, range=[CHANGES_PX, 0], row=row, col=1)
+            captions = _captions(m, entries)
+            for i, r in captions.items():
+                shapes.append(dict(type="line", xref="x", yref=_axis(row), x0=at(entries[i]["t"]),
+                                   x1=at(entries[i]["t"]), y0=12, y1=30 + r * 24,
+                                   line=dict(color=muted, width=1), layer="below"))
+            write(row, [(entries[i]["t"], 32 + r * 24, " " + _short(entries[i]["h"], 44))
+                        for i, r in captions.items()], "middle right", size=12)
             fig.add_trace(go.Scatter(
-                x=[at(c["t"]) for c in entries], y=[0.5] * len(entries), mode="markers",
-                marker=dict(size=11, color=[replay_page.SEVERITY_COLOUR.get(c["sev"])
-                                            for c in entries]),
+                x=[at(c["t"]) for c in entries], y=[12] * len(entries), mode="markers",
+                marker=dict(size=10, color=accent, line_width=0), cliponaxis=False,
                 customdata=[c["t"] for c in entries], showlegend=False,
                 hovertext=["%s<br>%s" % (when(c["t"]), _short(c["h"], 120))
                            for c in entries], hoverinfo="text"), row=row, col=1)
-            fig.update_yaxes(visible=False, range=[0, 1], row=row, col=1)
 
-    ui.apply_theme(fig, dark)
-    grid = "rgba(255,255,255,0.09)" if dark else "rgba(0,0,0,0.09)"
-    fig.update_yaxes(gridcolor=grid, zeroline=False, fixedrange=True, nticks=4)
-    fig.update_xaxes(range=[m["start"], m["end"]], type="date", gridcolor=grid,
-                     tickformat="%H:%M\n%a %d %b", showticklabels=False)
-    fig.update_xaxes(showticklabels=True, row=len(keys), col=1)
-    fig.update_xaxes(showticklabels=True, side="top", row=1, col=1)
-    # The first lane's title sits above the top time axis.
-    fig.layout.annotations[0].update(yshift=40)
+    fig.update_yaxes(fixedrange=True, showgrid=False, zeroline=False)
+    fig.update_xaxes(range=[m["start"], m["end"]], type="date", visible=False, fixedrange=True)
     fig.update_layout(
-        barmode="overlay", height=plot + 128, dragmode="zoom",
-        margin=dict(l=MARGIN_L, r=MARGIN_R, t=84, b=44),
-        # Lanes in the key: a zoom kept per axis would land on another lane.
-        uirevision="timeline-%s-%s" % (m["id"], "-".join(keys)),
-        font_size=12, shapes=[_marker(at(minute), dark)])
+        barmode="overlay", height=plot + MARGIN_T + MARGIN_B, dragmode=False,
+        margin=dict(l=MARGIN_L, r=MARGIN_R, t=MARGIN_T, b=MARGIN_B),
+        font=dict(family=FONT, size=12), shapes=shapes, annotations=notes)
     return fig
 
 
-def _marker(when, dark):
+def _axis(row):
+    return "y" if row == 1 else "y%d" % row
+
+
+def _marker(m, minute, dark):
+    """The line; always shapes[0], so moving it is a two-value patch."""
+    when = m["start"] + timedelta(minutes=minute)
     return dict(type="line", xref="x", yref="paper", x0=when, x1=when, y0=0, y1=1,
-                line=dict(width=2, color="#ffffff" if dark else "#1b1f24"))
+                line=dict(width=1.5, color="#e8eaed" if dark else "#1b1f24"))
 
 
-def _line(fig, row, points, at, when, unit, step=False):
-    fig.add_trace(go.Scatter(
-        x=[at(p[0]) for p in points], y=[p[1] for p in points], mode="lines",
-        line=dict(color=SERIES, width=2, shape="hv" if step else "linear"),
-        fill="tozeroy", fillcolor="rgba(78,143,217,0.18)", showlegend=False,
-        customdata=[p[0] for p in points],
-        hovertext=["%s: %s %s" % (when(p[0]), p[1], unit) for p in points],
-        hoverinfo="text"), row=row, col=1)
+def _flag(m, minute, dark):
+    """The time tag under the line; always annotations[0]."""
+    when = m["start"] + timedelta(minutes=minute)
+    return dict(x=when, xref="x", y=0, yref="paper", yanchor="top", showarrow=False,
+                xanchor=_flag_anchor(m, minute), text=_flag_text(when), borderpad=5,
+                bgcolor="#e8eaed" if dark else "#1b1f24",
+                font=dict(size=13, color="#0f141b" if dark else "#ffffff"))
+
+
+def _flag_text(when):
+    return "<b>%s</b>" % when.strftime("%a %d %b %H:%M")
+
+
+def _flag_anchor(m, minute):
+    return "right" if _px(m, m["minutes"] - minute) < 60 else "center"
 
 
 def _with_gaps(recorded, max_points=1500):
@@ -317,27 +467,52 @@ def _with_gaps(recorded, max_points=1500):
 # --------------------------------------------------------------------------- #
 # The moment
 # --------------------------------------------------------------------------- #
-def _cards(k):
-    """One card per figure; warning levels and flood classes are never summed."""
+def _list(names, limit=2):
+    names = [_place(n) for n in names]
+    more = len(names) - limit
+    return ", ".join(names[:limit]) + (" and %d more" % more if more > 0 else "")
+
+
+def knew(m, minute):
+    """[(headline, detail)]: the moment in words. "—" = not being recorded."""
+    k = model.at_moment(m, minute)
+    out = []
+    levels = model.warnings_at(m, minute)
+    if levels is None:
+        out.append(("—", "Community warnings were not being recorded"))
+    elif not levels:
+        out.append(("No warnings", "VicEmergency community warnings"))
+    else:
+        detail = _list(levels[0][1])
+        if len(levels) > 1:
+            detail += ". %s at %s" % (_list(levels[1][1]), levels[1][0])
+        out.append((levels[0][0], detail))
+    gauges = model.gauges_at(m, minute)
+    for g in gauges:
+        out.append(("%.2f m, %s" % (g["height"], CLASS_NAMES.get(g["cls"], "below Minor")),
+                    g["name"] + (", " + g["trend"] if g["trend"] else "")))
+    if not gauges:
+        if k["major"] is None:
+            out.append(("—", "River gauges could not be read"))
+        elif m["gauges"]:
+            out.append(("—", "No river reading at this time"))
+        else:
+            out.append(("No flooding", "No gauge reached Minor in this event"))
+    out.append(("—" if k["ses"] is None else "{:,} request{}".format(
+        k["ses"], "" if k["ses"] == 1 else "s"), "SES, since the event began"))
+    out.append(("—" if k["roads"] is None else "{:,} road{} closed".format(
+        k["roads"], "" if k["roads"] == 1 else "s"), "flooding, weather and trees"))
+    return out
+
+
+def _counts(k):
+    """The recorded statewide counts; levels and classes are never summed."""
     def v(key):
         return "—" if k[key] is None else "{:,}".format(k[key])
-
-    def c(key, colour):
-        return colour if k[key] else None
-    return [
-        ui.kpi_card("Emergency Warnings", v("emergency"),
-                    c("emergency", fire_page.KIND_COLOURS["Emergency Warning"])),
-        ui.kpi_card("Watch and Act", v("watch_act"),
-                    c("watch_act", fire_page.KIND_COLOURS["Watch and Act"])),
-        ui.kpi_card("Advice", v("advice"), c("advice", fire_page.KIND_COLOURS["Advice"])),
-        ui.kpi_card("BoM Warnings", v("bom")),
-        ui.kpi_card("Major Gauges", v("major"), c("major", CLASS_COLOURS[3])),
-        ui.kpi_card("Moderate Gauges", v("moderate"), c("moderate", CLASS_COLOURS[2])),
-        ui.kpi_card("Minor Gauges", v("minor"), c("minor", CLASS_COLOURS[1])),
-        ui.kpi_card("Active Fires", v("fires")),
-        ui.kpi_card("SES Requests So Far", v("ses")),
-        ui.kpi_card("Road Closures Open", v("roads")),
-    ]
+    return ("Statewide: Emergency Warning %s · Watch and Act %s · Advice %s · BoM warnings %s "
+            "· Gauges at Major %s, Moderate %s, Minor %s · Active fires %s" % tuple(
+                v(x) for x in ("emergency", "watch_act", "advice", "bom", "major",
+                               "moderate", "minor", "fires")))
 
 
 def _changes(m, minute):
@@ -357,10 +532,17 @@ def _changes(m, minute):
 
 
 def _meta(m):
-    lines = ["%s to %s%s" % (m["start"].strftime("%d %b %Y %H:%M"),
-                             m["end"].strftime("%d %b %Y %H:%M"),
-                             " (ongoing)" if m["ongoing"] else "")] + m["notes"]
-    return [html.Div(line) for line in lines]
+    first, last = m["start"], m["end"]
+    if first.date() == last.date():
+        dates = "%d %s" % (first.day, first.strftime("%B %Y"))
+    else:
+        same = (first.year, first.month) == (last.year, last.month)
+        dates = "%d%s to %d %s" % (
+            first.day, "" if same else first.strftime(" %B" if first.year == last.year else " %B %Y"),
+            last.day, last.strftime("%B %Y"))
+    return [html.Div("%s, %s%s. Every source on one clock, so cause and effect line up."
+                     % (m["name"], dates, " (ongoing)" if m["ongoing"] else ""))] + [
+        html.Div(note, style={"fontSize": "12px"}) for note in m["notes"]]
 
 
 def next_minute(m, new_event, value, maximum):
@@ -392,49 +574,52 @@ def register_callbacks(app):
         Output("tl-meta", "children"),
         Output("tl-replay", "href"),
         Input("tl-event", "value"),
-        Input("tl-lanes", "value"),
+        Input("tl-groups", "value"),
         Input("theme-store", "data"),
         Input("tl-tick", "n_intervals"),
         State("tl-slider", "value"),
         State("tl-slider", "max"))
-    def draw(tag_id, lanes, dark, _tick, value, maximum):
+    def draw(tag_id, groups, dark, _tick, value, maximum):
         dark = bool(dark)
         m = model.current(tag_id) if tag_id else None
         if m is None:
             text = "Event not found." if tag_id else "Select an event to begin."
-            return (_empty(dark, text), {"height": "260px"}, 1, 0, "", "/replay")
+            return (_empty(dark, text), {"height": "260px"}, 1, 0, text, "/replay")
         if ctx.triggered_id == "tl-tick" and not m["ongoing"]:
             return (no_update,) * 6
         # maximum is 1 until an event has been drawn.
         minute = next_minute(m, ctx.triggered_id == "tl-event" or maximum == 1,
                              value, maximum)
-        fig = figure(m, lanes, dark, minute)
+        fig = figure(m, lanes_for(groups), dark, minute)
         return (fig, {"height": "%dpx" % fig.layout.height}, m["minutes"],
                 minute, _meta(m), "/replay?event=%d" % m["id"])
 
     @app.callback(
         Output("tl-graph", "figure", allow_duplicate=True),
         Output("tl-when", "children"),
-        Output("tl-kpis", "children"),
+        Output("tl-knew", "children"),
+        Output("tl-counts", "children"),
         Output("tl-changes", "children"),
         Input("tl-slider", "value"),
         Input("tl-graph", "style"),
         State("tl-event", "value"),
-        State("tl-lanes", "value"),
         prevent_initial_call="initial_duplicate")
-    def moment(value, _style, tag_id, lanes):
+    def moment(value, _style, tag_id):
         m = model.current(tag_id) if tag_id else None
         if m is None:
-            return no_update, "", [], html.Div("No event selected.", className="muted")
+            return no_update, "", [], "", html.Div("No event selected.", className="muted")
         minute = min(max(int(value or 0), 0), m["minutes"])
         when = m["start"] + timedelta(minutes=minute)
-        fig = no_update
-        if lanes:
-            fig = Patch()
-            fig["layout"]["shapes"][0]["x0"] = when
-            fig["layout"]["shapes"][0]["x1"] = when
-        return (fig, "What was known at %s" % when.strftime("%a %d %b %Y, %H:%M"),
-                _cards(model.at_moment(m, minute)), _changes(m, minute))
+        fig = Patch()
+        fig["layout"]["shapes"][0]["x0"] = when
+        fig["layout"]["shapes"][0]["x1"] = when
+        fig["layout"]["annotations"][0]["x"] = when
+        fig["layout"]["annotations"][0]["text"] = _flag_text(when)
+        fig["layout"]["annotations"][0]["xanchor"] = _flag_anchor(m, minute)
+        return (fig, "At %s we knew" % when.strftime("%a %d %b %H:%M"),
+                [html.Div([html.Div(a, className="tl-fact"), html.Div(b, className="muted")])
+                 for a, b in knew(m, minute)],
+                _counts(model.at_moment(m, minute)), _changes(m, minute))
 
     @app.callback(
         Output("tl-slider", "value", allow_duplicate=True),

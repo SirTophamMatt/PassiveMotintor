@@ -134,7 +134,8 @@ def test_unrecorded_is_none_never_zero(event):
     k = et.at_moment(et.current(event), 600)
     for key in ("emergency", "watch_act", "advice", "fires", "bom", "ses", "roads"):
         assert k[key] is None
-    assert "—" in str(page._cards(k))
+    assert "Advice —" in page._counts(k)
+    assert page.knew(et.current(event), 600)[0][0] == "—"
 
 
 def test_at_moment(event):
@@ -176,17 +177,45 @@ def test_unknown_event(db):
 def test_figure_draws_every_lane_and_says_what_is_left_out(event):
     for i in range(et.MAX_WARNINGS + 3):
         _warning("w%d" % i, 60 + i, "Advice")
-    fig = page.figure(et.current(event), [k for k, _ in page.LANES], True, 100)
-    titles = [a.text for a in fig.layout.annotations]
-    assert len(titles) == len(page.LANES)
-    assert any("3 more not shown" in t for t in titles)
+    fig = page.figure(et.current(event), page.LANES, True, 100)
+    notes = [a.text for a in fig.layout.annotations]
+    for key in page.LANES:
+        assert any(page._title(et.current(event), key)[0] in n for n in notes)
+    assert any("3 more not shown" in n for n in notes)
+    # The marker callback patches these two by position.
     assert fig.layout.shapes[0].x0 == at(100)
+    assert fig.layout.annotations[0].x == at(100)
 
 
-def test_figure_survives_no_lanes_and_no_data(event):
+def test_switches_choose_lanes_but_never_hide_warnings_or_changes(event):
+    assert page.lanes_for([]) == ["warnings", "changes"]
+    assert page.lanes_for(["rivers"]) == ["warnings", "gauges", "changes"]
+    assert page.figure(et.current(event), page.lanes_for([]), False, 0)
+
+
+def test_the_moment_in_words(event):
+    _warning("w1", 60, "Emergency Warning")
+    _gauge("Ovens River at Wangaratta", [(0, 0.5), (300, 1.2), (600, 2.5), (900, 1.1)])
     m = et.current(event)
-    assert page.figure(m, [], True, 0)
-    assert page.figure(m, ["rain"], False, 0)
+    m["from"]["warnings"] = 0          # as if the journal predates the event
+    assert page.knew(m, 620)[:2] == [("Emergency Warning", "Wangaratta"),
+                                     ("2.50 m, Moderate", "Ovens River at Wangaratta, rising")]
+    assert page.knew(m, 901)[1] == ("1.10 m, Minor", "Ovens River at Wangaratta, falling")
+    assert page.knew(m, 10)[1][0] == "0.50 m, below Minor"
+
+
+def test_captions_never_overlap_and_critical_goes_first():
+    m = {"minutes": 1440}
+    entries = [{"t": 100, "sev": 2, "h": "x" * 40} for _ in range(6)]
+    entries[5]["sev"] = 3
+    rows = page._captions(m, entries)
+    assert len(rows) == 4 and rows[5] == 0
+
+
+def test_two_gauges_in_one_town_keep_their_full_names():
+    names = page._gauge_names([{"name": "Ovens River at Bright"}, {"name": "Yea River at Yea"},
+                               {"name": "Morses Creek at Bright"}])
+    assert names == ["Ovens River at Bright", "Yea", "Morses Creek at Bright"]
 
 
 def test_feed_text_cannot_add_markup():
