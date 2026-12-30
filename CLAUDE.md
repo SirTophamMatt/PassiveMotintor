@@ -1061,6 +1061,9 @@ what should I be watching* — and is useful **on its own, before anyone generat
   `ui.thin_history`: the last day in full, older as the peak of each bucket. `power_data.load_timeseries(last=)`.
 - **Rule for timers:** cost must not grow with stored history or with open tabs. Per-row queries over an UPSERT
   table that is never pruned (`road_disruptions`, `fire_incidents`) are as bad as a table scan.
+- **Live profile after deploying (2026-12-30): 21% of one core**, from ~170%. What was left: `storm.active_cells`
+  grouped every cell ever tracked (now windowed inside the subquery) and the fire wall re-parsed the same burn-area
+  shapes every 45 s (`fire_areas.metric_from_text` / `texts_overlap` remember them).
 - `/admin/cpu?seconds=20` says what is busy on the real server. Tests: `tests/test_cpu_cost.py`.
 
 ## Feedback form — bug reports & suggestions (built 2026-08-24)
