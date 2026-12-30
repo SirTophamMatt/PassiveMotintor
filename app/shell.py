@@ -59,8 +59,8 @@ NAV_GROUPS = [
                    FIRE_WALL_PATH, STAGE_WALL_PATH, STORM_WALL_PATH,
                    NEWS_WALL_PATH]),
     ("Map", ["/map", "/incidents", "/replay", "/timeline"]),
-    ("Hazards", ["/flood", "/fire", "/weather", "/storm", "/roads", "/pager",
-                 "/power"]),
+    ("Hazards", ["/flood", "/fire", "/fire-danger", "/weather", "/storm", "/roads",
+                 "/pager", "/power"]),
     ("Tools", ["/intel", "/admin", "/analytics", "/settings", "/import"]),
 ]
 

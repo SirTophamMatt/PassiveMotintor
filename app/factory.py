@@ -16,7 +16,7 @@ from app.config import BASE_DIR, BUNDLE_DIR
 from app.pages import (admin, analytics as analytics_page,
                        briefing as briefing_page, feed, fire, flood,
                        fire_wall, flood_wall, news_wall, storm_wall,
-                       fdr as fdr_page, importer_page, incidents, intel,
+                       fdr as fdr_page, fire_danger, importer_page, incidents, intel,
                        opsum as opsum_page,
                        map_key, overview,
                        pager as pager_page,
@@ -60,6 +60,9 @@ PUBLIC_PAGES = [
     (timeline_page.PATH, "Event Timeline", timeline_page),
     ("/flood", "Flood Monitor", flood),
     ("/fire", "Fire / Incidents", fire),
+    # CFA ratings and Total Fire Bans, district by day. Corrections and the
+    # workbook stay behind the Intel password (/intel/fdr).
+    (fire_danger.PATH, "Fire Danger Season", fire_danger),
     ("/weather", "Weather Warnings", weather),
     ("/storm", "Storm Tracker (Alpha)", storm_page),
     ("/roads", "Road Disruptions", roads_page),

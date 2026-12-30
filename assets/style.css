@@ -1545,3 +1545,25 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
 .tl-counts { margin-top: 14px; font-size: 12px; }
 .tl-more { margin-top: 10px; font-size: 13px; }
 .tl-more summary { cursor: pointer; }
+
+/* ---- Fire danger season (/fire-danger) ---- */
+.fs-season { width: 190px; max-width: 100%; }
+.fs-sub { font-size: 13px; line-height: 1.45; margin-bottom: 10px; }
+.fs-scroll { overflow-x: auto; }
+.fs-key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.fs-key span { display: inline-flex; align-items: center; gap: 7px; }
+.fs-key i { width: 14px; height: 12px; border-radius: 3px; border: 1px solid var(--border); }
+.fs-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; margin: 14px 0; }
+.fs-pair > .panel { margin: 0; min-width: 0; }
+.fs-check-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 13.5px; }
+.fs-check-row > span { flex: 0 0 96px; }
+.fs-bar { flex: 1; display: flex; gap: 2px; height: 30px; }
+.fs-seg { min-width: 3px; border-radius: 3px; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; font-size: 12.5px; font-weight: 600; color: #fff; }
+.fs-same { color: var(--text); }
+.fs-higher { color: var(--bg-panel); }
+.fs-table { width: 100%; min-width: 420px; border-collapse: collapse; font-size: 14px; }
+.fs-table th, .fs-table td { padding: 8px 10px 8px 0; text-align: left; border-bottom: 1px solid var(--border); }
+.fs-table thead th { font-size: 13px; font-weight: 600; color: var(--muted); }
+.fs-table tbody tr:last-child > * { border-bottom: 0; }
+.fs-pill { display: inline-block; padding: 3px 9px; border-radius: 6px; font-size: 13px; font-weight: 600; }

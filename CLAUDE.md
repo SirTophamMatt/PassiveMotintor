@@ -1926,6 +1926,21 @@ Builds the SCC **State Operational Summary** PowerPoint from a form at `/intel/s
   fdr_last_error`. Tests: `tests/test_fdr.py`.
 - Not done: a live TFB-day fixture; severity-increase alerts; Op Summary TFB/FDR auto-fill.
 
+## Fire danger season — /fire-danger (built 2026-12-30)
+- **Every district x every day of CFA ratings, with Total Fire Bans** (public, Hazards menu). Model
+  `app/fire_season.py` (UI-free), page `app/pages/fire_danger.py`. Views: Every day / By month (days at Extreme
+  or above), and Total Fire Bans only. Seasons are 1 July - 30 June, back to the first collected day.
+- **The day's rating is `fdr.resolve`'s answer** (same as the Intel Tool and the workbook): CONFIRMED only, the
+  LATEST where it changed during the day (the hover says so). Preliminary / conflict / missing = "Not recorded",
+  counted in no total, never shown as No Rating. A correction is marked "Corrected by hand"; its reason is never
+  sent to this public page.
+- **Did the forecast hold?** The rating CFA was showing at 17:00 (`FORECAST_HOUR`) 1-4 days before, against the
+  day's rating; scored only if that revision was still being read within 12 h of that hour. Plus how often a
+  district-day at Extreme or above was already forecast there.
+- Cached 2 min per season for all viewers. A year (5,000 revisions) builds in ~0.3 s.
+- **Plotly trap:** `date - timedelta(hours=12)` drops the hours; axis ranges need datetimes.
+- Tests: `tests/test_fire_season.py`. Not done: export, alerts, TFB days on a map.
+
 ## Power outage IDs + suburb boundaries (built 2026-11-04)
 - **One EM-COP table row = one outage.** The scraper used to split each row into one
   `power_outages` row per locality and keep nothing linking them, so a 12-suburb outage read as
