@@ -1,5 +1,6 @@
 """Guards for the 2026-12-29 CPU limit: work on a timer must not grow with the
 amount of history stored, nor with the number of open tabs."""
+import json
 import os
 import re
 import sqlite3
@@ -200,3 +201,41 @@ def test_power_history_can_be_limited_to_its_last_stretch(db):
             {"timestamp": _ts(ago), "customers_off": ago}])
     df = power_data.load_timeseries(last=pd.Timedelta(days=7))
     assert df["customers_off"].tolist() == [60 * 24 * 31, 60 * 24 * 30]
+
+
+# --- storm cells and burn-area shapes (left over in the 2026-12-30 profile) ----
+def test_active_storm_cells_reads_only_the_window(db, monkeypatch):
+    from app.modules.storm import data as storm_data
+    for cell, ago, score in (("A", 600, 90), ("B", 15, 40), ("B", 5, 50),
+                             ("C", 10, 70)):
+        database.insert_rows("storm_cells", [{
+            "cell_id": cell, "frame_ts": _ts(ago), "intensity_score": score}])
+    df = storm_data.active_cells()
+    assert list(zip(df["cell_id"], df["intensity_score"])) == [("C", 70), ("B", 50)]
+
+    from app import replay
+    then = replay.storm_at(NOW - timedelta(minutes=12))
+    assert then["cell_id"].tolist() == ["B"] and then["intensity_score"].tolist() == [40]
+
+    seen = []
+    monkeypatch.setattr(database, "read_df",
+                        lambda sql, params=(): seen.append((sql, params)) or pd.DataFrame())
+    storm_data.active_cells()
+    replay.storm_at(NOW)
+    for sql, params in seen:
+        plan = _plan(sql, params)
+        assert not [p for p in plan if p.startswith("SCAN") and p != "SCAN t"], plan
+        assert any("idx_storm_cells_ts" in p for p in plan), plan
+
+
+def test_a_stored_shape_is_parsed_once(monkeypatch):
+    from app import fire_areas
+    ring = [[145, -37], [145.1, -37], [145.1, -37.1], [145, -37]]
+    text = json.dumps({"type": "Polygon", "coordinates": [ring]})
+    far = json.dumps({"type": "Polygon", "coordinates": [
+        [[x + 2, y] for x, y in ring]]})
+    first = fire_areas.metric_from_text(text)
+    assert first.area > 0 and fire_areas.texts_overlap(text, text)
+    assert not fire_areas.texts_overlap(text, far)
+    monkeypatch.setattr(fire_areas, "to_metric", lambda g: pytest.fail("parsed again"))
+    assert fire_areas.metric_from_text(text) is first

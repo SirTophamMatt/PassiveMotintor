@@ -141,7 +141,7 @@ def _remaps_of(seed_lists, taken):
     out = [[] for _ in seed_lists]
     if not any(seed_lists):
         return out
-    from app.fire_areas import polygons_only, to_metric
+    from app.fire_areas import metric_from_text, texts_overlap
     taken = set(taken)
     names = database.read_df("SELECT source_id, headline, location FROM fire_incidents "
                              "WHERE feed_type = 'burn-area' AND geometry IS NOT NULL")
@@ -162,15 +162,14 @@ def _remaps_of(seed_lists, taken):
                 "SELECT source_id, geometry FROM fire_incidents WHERE source_id IN "
                 f"({','.join('?' * len(chunk))})", chunk)
             for sid, geometry in zip(df["source_id"].astype(str), df["geometry"]):
-                shape = to_metric(polygons_only(geometry))
-                if shape is not None:
-                    shapes[sid] = shape
+                if geometry and metric_from_text(geometry) is not None:
+                    shapes[sid] = geometry
         reached = [b for b in burns if b in shapes]
         waiting = [s for s in shapes if s not in taken]
         while reached and waiting:
             at = reached.pop()
             hits = [s for s in waiting if name_of[s] == name_of[at]
-                    and shapes[s].intersection(shapes[at]).area > 0]
+                    and texts_overlap(shapes[s], shapes[at])]
             found += hits
             taken.update(hits)
             reached += hits

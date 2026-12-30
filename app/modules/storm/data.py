@@ -25,15 +25,17 @@ def classify(classification):
 
 def active_cells(window_minutes=ACTIVE_WINDOW_MINUTES):
     """The latest observation of every cell seen in the recent window,
-    strongest first."""
+    strongest first. The window is applied inside the grouping too: otherwise
+    every cell ever tracked is grouped to find the few seen just now (`+` keeps
+    SQLite on the time index)."""
     cutoff = (datetime.now() - timedelta(minutes=window_minutes)
               ).isoformat(sep=" ", timespec="seconds")
     df = database.read_df(
         "SELECT c.* FROM storm_cells c JOIN ("
         "  SELECT cell_id, MAX(frame_ts) AS latest FROM storm_cells"
-        "  GROUP BY cell_id) t"
+        "  WHERE frame_ts >= ? GROUP BY +cell_id) t"
         " ON c.cell_id = t.cell_id AND c.frame_ts = t.latest"
-        " WHERE c.frame_ts >= ? ORDER BY c.intensity_score DESC", [cutoff])
+        " WHERE c.frame_ts >= ? ORDER BY c.intensity_score DESC", [cutoff, cutoff])
     return df
 
 

@@ -26,6 +26,7 @@ in degrees, mapped back without distortion.
 **It starts when it starts.** A polygon's first recorded shape is its baseline;
 growth is only ever reported between two shapes this module actually saw.
 """
+import functools
 import hashlib
 import json
 import logging
@@ -257,6 +258,22 @@ def to_metric(geojson):
         return None
 
 
+@functools.lru_cache(maxsize=1024)
+def metric_from_text(text):
+    """`to_metric` of a stored geometry's polygons, remembered: the fire wall
+    reads the same shapes every 45 s and they rarely change. Shapely geometries
+    are immutable, so sharing one is safe."""
+    return to_metric(polygons_only(text))
+
+
+@functools.lru_cache(maxsize=8192)
+def texts_overlap(a, b):
+    """True when two stored geometries share ground. Remembered likewise."""
+    a, b = metric_from_text(a), metric_from_text(b)
+    return (a is not None and b is not None and a.intersects(b)
+            and a.intersection(b).area > 0)
+
+
 def to_geojson(geom):
     """Metric shapely geometry -> lon/lat GeoJSON dict."""
     return mapping(shapely.transform(geom, _unproject))
@@ -401,7 +418,7 @@ def _link_predecessors(out, fresh, ids, cutoff):
         [*ids, _stamp(since)])
     if cands.empty:
         return
-    shapes = [(r, to_metric(json.loads(r.geometry)))
+    shapes = [(r, metric_from_text(r.geometry))
               for r in cands.itertuples(index=False)]
     shapes = [(r, g) for r, g in shapes if g is not None]
     claimed = set()
@@ -432,14 +449,14 @@ def _change_for(source_id, rows, cutoff):
     recs = list(rows.itertuples(index=False))
     newest = recs[-1]
     current_json = json.loads(newest.geometry)
-    current = to_metric(current_json)
+    current = metric_from_text(newest.geometry)
     change = AreaChange(
         source_id=source_id, area_ha=float(newest.area_ha or 0.0),
         first_recorded=_dt(recs[0].recorded_at), geometry=current_json,
         shapes=len(recs))
     if len(recs) < 2 or current is None:
         return change
-    baseline = to_metric(json.loads(recs[0].geometry))
+    baseline = metric_from_text(recs[0].geometry)
     grown, change.grown_ha = changed_area(current, baseline)
     reduced, change.reduced_ha = changed_area(baseline, current)
     change.grown = to_geojson(grown) if grown is not None else None
@@ -447,7 +464,7 @@ def _change_for(source_id, rows, cutoff):
 
     step_at = _dt(newest.recorded_at)
     if step_at is not None and step_at >= cutoff:
-        prev = to_metric(json.loads(recs[-2].geometry))
+        prev = metric_from_text(recs[-2].geometry)
         sg, change.step_grown_ha = changed_area(current, prev)
         sr, change.step_reduced_ha = changed_area(prev, current)
         change.step_grown = to_geojson(sg) if sg is not None else None

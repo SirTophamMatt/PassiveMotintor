@@ -261,10 +261,10 @@ def storm_at(when):
     return database.read_df(
         "SELECT c.* FROM storm_cells c JOIN ("
         "  SELECT cell_id, MAX(frame_ts) AS latest FROM storm_cells "
-        "  WHERE frame_ts <= ? GROUP BY cell_id) t "
+        "  WHERE frame_ts BETWEEN ? AND ? GROUP BY +cell_id) t "
         "ON c.cell_id = t.cell_id AND c.frame_ts = t.latest "
         "WHERE c.frame_ts >= ? ORDER BY c.intensity_score DESC",
-        [stamp, cutoff])
+        [cutoff, stamp, cutoff])
 
 
 def aws_at(when):
