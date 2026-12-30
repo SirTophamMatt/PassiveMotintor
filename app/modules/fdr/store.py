@@ -273,6 +273,46 @@ def overrides(start=None, end=None, active_only=True):
 
 
 # --------------------------------------------------------------------------- #
+# Values read from the workbook (workbook_import.py)
+# --------------------------------------------------------------------------- #
+def save_workbook_values(values, name, when=None):
+    """{(date, district | '*', field): value}. A newer import replaces the days
+    it holds and leaves the rest."""
+    at = model.iso(when or model.now())
+    conn = connect()
+    try:
+        conn.executemany(
+            "INSERT OR REPLACE INTO fdr_workbook_values (valid_date, district, field, "
+            "value, workbook_name, imported_at) VALUES (?,?,?,?,?,?)",
+            [(d.isoformat(), district, field,
+              json.dumps(v) if field == "rating" else v, name, at)
+             for (d, district, field), v in values.items()])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def workbook_values(start, end):
+    return database.read_df(
+        "SELECT * FROM fdr_workbook_values WHERE valid_date BETWEEN ? AND ?",
+        [model.as_date(start).isoformat(), model.as_date(end).isoformat()])
+
+
+def workbook_import_info():
+    """{name, at, first, last} of what is held, or None."""
+    df = database.read_df(
+        "SELECT MIN(valid_date) AS first, MAX(valid_date) AS last, MAX(imported_at) AS at, "
+        "(SELECT workbook_name FROM fdr_workbook_values ORDER BY imported_at DESC LIMIT 1) "
+        "AS name FROM fdr_workbook_values")
+    return None if df.empty or not isinstance(df.iloc[0]["first"], str) \
+        else df.iloc[0].to_dict()
+
+
+def clear_workbook_values():
+    return database.execute("DELETE FROM fdr_workbook_values")
+
+
+# --------------------------------------------------------------------------- #
 # Reads
 # --------------------------------------------------------------------------- #
 def forecasts(start, end, current_only=False):

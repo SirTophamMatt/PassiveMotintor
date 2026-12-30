@@ -749,6 +749,17 @@ CREATE TABLE IF NOT EXISTS fdr_overrides (
     revoked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_fdr_ovr ON fdr_overrides (valid_date, active);
+-- Values read from the FDR Daily Statistics workbook. Used only where the CFA
+-- feed left no confirmed answer (fdr/resolve.py). district '*' = the whole day.
+CREATE TABLE IF NOT EXISTS fdr_workbook_values (
+    valid_date TEXT NOT NULL,
+    district TEXT NOT NULL,
+    field TEXT NOT NULL,         -- rating (JSON list) | tfb | multi
+    value TEXT NOT NULL,
+    workbook_name TEXT,
+    imported_at TEXT NOT NULL,
+    PRIMARY KEY (valid_date, district, field)
+);
 -- Things a person should look at: conflicts, unrecognised values, missing
 -- districts, blocked workbook writes. Unique so a re-run never repeats one.
 CREATE TABLE IF NOT EXISTS fdr_flags (

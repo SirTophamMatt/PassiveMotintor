@@ -15,9 +15,9 @@ import logging
 from dash import Input, Output, State, ctx, dash_table, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
-from app import ui
+from app import fire_season, ui
 from app.config import load_config
-from app.modules.fdr import model, resolve, store, workbook
+from app.modules.fdr import model, resolve, store, workbook, workbook_import
 from app.pages import intel
 
 log = logging.getLogger(__name__)
@@ -154,6 +154,20 @@ def body():
                         className="btn btn-primary", style={"marginTop": "8px"}),
             dcc.Download(id="fdr-wb-download"),
             html.Div(id="fdr-wb-msg", className="muted", style={"marginTop": "6px"}),
+            html.Hr(),
+            html.B("Fill gaps from the workbook"),
+            html.P("Uses the ratings and Total Fire Bans in the workbook you chose above for "
+                   "days CFA's feed was not collected. It never replaces a value from the "
+                   "feed or a correction, and today is the last day read.",
+                   className="muted"),
+            html.Div(id="fdr-wbi-plan"),
+            html.Div([
+                html.Button("Fill gaps from this workbook", id="fdr-wbi-run",
+                            className="btn btn-primary"),
+                html.Button("Remove workbook values", id="fdr-wbi-clear", className="btn"),
+            ], style={"display": "flex", "gap": "8px", "flexWrap": "wrap",
+                      "marginTop": "8px"}),
+            html.Div(id="fdr-wbi-msg", className="muted", style={"marginTop": "6px"}),
             html.Hr(),
             html.Div(id="fdr-wb-server"),
             html.Button("Update server workbook now", id="fdr-wb-server-run",
@@ -352,6 +366,41 @@ def plan_view(res):
     return html.Div(out)
 
 
+def import_view(r):
+    """What filling gaps from an uploaded workbook would do."""
+    if r.error:
+        return html.Div(r.error, className="error-text")
+
+    def day(d):
+        return d.strftime("%d/%m/%Y")
+    out = [html.B("%s missing rating(s) and %s missing Total Fire Ban value(s) would be filled%s"
+                  % ("{:,}".format(r.fills), "{:,}".format(r.ban_fills),
+                     f", {day(r.fill_dates[0])} to {day(r.fill_dates[-1])}."
+                     if r.fill_dates else ".")),
+           html.Div("%s value(s) already match." % "{:,}".format(r.agree), className="muted")]
+    for rows, head in (
+            ([f"{day(d)} {district}, {what}: {ours} here, {theirs} in the workbook"
+              for d, district, what, ours, theirs in r.differ],
+             "value(s) differ. What is already here is kept"),
+            ([f"{day(d)}: {why}" for d, why in r.skipped], "value(s) could not be used")):
+        if rows:
+            more = [html.Li(f"and {len(rows) - 60} more")] if len(rows) > 60 else []
+            out += [html.B(f"{len(rows)} {head}", style={"display": "block",
+                                                         "marginTop": "8px"}),
+                    html.Ul([html.Li(x) for x in rows[:60]] + more, className="muted")]
+    return html.Div(out)
+
+
+def import_status():
+    i = store.workbook_import_info()
+    if not i:
+        return "No workbook values are in use."
+    return "Holding workbook values for %s to %s (%s, imported %s)." % (
+        model.as_date(i["first"]).strftime("%d/%m/%Y"),
+        model.as_date(i["last"]).strftime("%d/%m/%Y"), i["name"],
+        i["at"][:16].replace("T", " "))
+
+
 # --------------------------------------------------------------------------- #
 # Callbacks
 # --------------------------------------------------------------------------- #
@@ -492,6 +541,34 @@ def register_callbacks(app):
                 f"{n_changes} cell(s) written ({fc} future-day forecasts, marked "
                 f"'(forecast)'); {len(res.plan.blocked)} left alone; "
                 f"{len(res.plan.review)} need review.")
+
+    @app.callback(
+        Output("fdr-wbi-plan", "children"),
+        Output("fdr-wbi-msg", "children"),
+        Input("fdr-upload", "contents"),
+        Input("fdr-wbi-run", "n_clicks"),
+        Input("fdr-wbi-clear", "n_clicks"),
+        State("fdr-upload", "filename"))
+    def wb_import(contents, run, clear, filename):
+        _guard()
+        msg = ""
+        if ctx.triggered_id == "fdr-wbi-clear" and clear:
+            store.clear_workbook_values()
+            fire_season.clear_cache()
+            msg = "Workbook values removed. "
+        elif ctx.triggered_id == "fdr-wbi-run" and run:
+            if not contents:
+                return no_update, "Choose a workbook first."
+            r = workbook_import.import_bytes(_upload_bytes(contents), filename)
+            if r.error:
+                return import_view(r), "Not filled: " + r.error
+            fire_season.clear_cache()
+            return no_update, ("Done: %s rating(s) and %s Total Fire Ban value(s) filled. "
+                               % ("{:,}".format(r.fills), "{:,}".format(r.ban_fills))
+                               + import_status())
+        plan = (import_view(workbook_import.read(_upload_bytes(contents), filename))
+                if contents else no_update)
+        return plan, msg + import_status()
 
     @app.callback(
         Output("fdr-wb-server", "children"),

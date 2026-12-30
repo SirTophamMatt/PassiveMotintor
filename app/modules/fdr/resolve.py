@@ -27,6 +27,10 @@ Rules
 * **TFB.** YES when any district has a confirmed YES; NO only when all nine
   are confirmed NO. Anything else is UNKNOWN — a missing declaration is not a
   NO.
+* **Workbook.** Where the feed left no confirmed answer (never collected, only an
+  early forecast, or a value not understood), a value imported from the FDR
+  Daily Statistics workbook is used (source "workbook"). It never replaces a
+  confirmed feed value and never settles a conflict.
 * **Overrides** (fdr_overrides) sit on top of all of the above and are shown
   as such.
 """
@@ -39,7 +43,8 @@ from app.modules.fdr import model, store
 
 SOURCE_PRIORITY = ["cfa-state", "cfa-district"]
 SOURCE_LABEL = {"cfa-state": "CFA statewide feed", "cfa-district": "CFA district feed",
-                "override": "manual correction"}
+                "override": "manual correction",
+                "workbook": "FDR Daily Statistics workbook"}
 
 
 @dataclass
@@ -158,8 +163,9 @@ def _same_day_changes(rows, d, after):
     return out
 
 
-def resolve_range(start, end, cfg=None, now=None):
-    """{date: DayRecord} for every date in [start, end]."""
+def resolve_range(start, end, cfg=None, now=None, use_workbook=True):
+    """{date: DayRecord} for every date in [start, end]. ``use_workbook=False``
+    leaves out values imported from the workbook."""
     c = _cfg(cfg)
     window = float(c.get("confirm_window_hours", 12))
     after = time.fromisoformat(c.get("multi_amendment_after", "06:00"))
@@ -170,6 +176,7 @@ def resolve_range(start, end, cfg=None, now=None):
     fc = store.forecasts(start - timedelta(days=7), end)
     tf = store.tfbs(start, end)
     ov = store.overrides(start, end)
+    wb = store.workbook_values(start, end) if use_workbook else None
     fc_by = {}
     for r in fc.to_dict("records"):
         fc_by.setdefault((r["valid_date"], r["district"], r["source"]), []).append(r)
@@ -181,10 +188,14 @@ def resolve_range(start, end, cfg=None, now=None):
     for r in ov.to_dict("records"):
         ov_by[(r["valid_date"], r["district"], r["field"])] = r
 
+    wb_by = {} if wb is None else {(r["valid_date"], r["district"], r["field"]): r["value"]
+                                   for r in wb.to_dict("records")}
+
     out = {}
     d = start
     while d <= end:
-        out[d] = _resolve_day(d, fc_by, tf_by, ov_by, window, after, use_amend, now)
+        out[d] = _resolve_day(d, fc_by, tf_by, ov_by, wb_by, window, after,
+                              use_amend, now)
         d += timedelta(days=1)
     return out
 
@@ -194,7 +205,7 @@ def resolve_day(d, cfg=None, now=None):
     return resolve_range(d, d, cfg, now)[d]
 
 
-def _resolve_day(d, fc_by, tf_by, ov_by, window, after, use_amend, now):
+def _resolve_day(d, fc_by, tf_by, ov_by, wb_by, window, after, use_amend, now):
     vd = d.isoformat()
     stage = "past" if d < now.date() else "today" if d == now.date() else "future"
     rec = DayRecord(date=d, stage=stage)
@@ -256,6 +267,18 @@ def _resolve_day(d, fc_by, tf_by, ov_by, window, after, use_amend, now):
                 dd.tfb_state = ("confirmed" if _confirmed(t["last_seen_epoch"], d, window)
                                 else "preliminary")
                 break
+        # Workbook, for what the feed did not settle
+        v = wb_by.get((vd, dist, "rating"))
+        if v is not None and dd.state in ("none", "preliminary", "unrecognised"):
+            dd.ratings = json.loads(v)
+            dd.latest = list(dd.ratings)
+            dd.source, dd.state = "workbook", "confirmed"
+            dd.multi = len(dd.ratings) > 1
+            dd.multi_detail = (f"{model.display(dd.ratings, ' and ')} (workbook)"
+                               if dd.multi else None)
+        v = wb_by.get((vd, dist, "tfb"))
+        if v is not None and dd.tfb_state != "confirmed":
+            dd.tfb, dd.tfb_source, dd.tfb_state = v, "workbook", "confirmed"
         # Overrides
         o = ov_by.get((vd, dist, "rating"))
         if o is not None:
@@ -286,6 +309,10 @@ def _resolve_day(d, fc_by, tf_by, ov_by, window, after, use_amend, now):
         rec.multi, rec.multi_source = "YES", "derived"
     elif all(x.state == "confirmed" for x in ds):
         rec.multi, rec.multi_source = "NO", "derived"
+    # One value per district cannot say whether it changed; the workbook can.
+    v = wb_by.get((vd, "*", "multi"))
+    if v is not None and rec.multi != "YES" and any(x.source == "workbook" for x in ds):
+        rec.multi, rec.multi_source = v, "workbook"
     o = ov_by.get((vd, "*", "multi"))
     if o is not None:
         rec.multi, rec.multi_source = o["value"], "override"

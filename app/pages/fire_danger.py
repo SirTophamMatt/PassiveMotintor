@@ -104,6 +104,9 @@ def notes(m):
     if m["partial"]:
         out.append("Collection began on %s, so earlier days are not here."
                    % _date(m["days"][0], True))
+    if m["workbook"]:
+        out.append("%s district-days come from the FDR Daily Statistics workbook, where CFA's "
+                   "feed has no confirmed rating." % "{:,}".format(m["workbook"]))
     if m["missing"]:
         out.append("%s of %s district-days were not recorded and are not counted." % (
             "{:,}".format(m["missing"]),
@@ -130,6 +133,8 @@ def _hover(name, d, c):
         lines.append(c["change"])
     lines.append({True: "Total Fire Ban", False: "No Total Fire Ban",
                   None: "Total Fire Ban not confirmed"}[c["ban"]])
+    if c["workbook"]:
+        lines.append("From the FDR Daily Statistics workbook")
     if c["corrected"]:
         lines.append("Corrected by hand")
     return "<br>".join(lines)

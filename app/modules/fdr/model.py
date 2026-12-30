@@ -133,6 +133,15 @@ def districts_in(text):
     return out
 
 
+def strip_districts(text):
+    """Free text with every district name taken out (see `districts_in`)."""
+    n = " " + _norm(text) + " "
+    for alias, _ in _ALIAS_LIST:
+        if len(alias) > 3:
+            n = n.replace(" " + alias + " ", "  ")
+    return n
+
+
 def parse_ratings(value):
     """Free text -> (ratings, recognised).
 
