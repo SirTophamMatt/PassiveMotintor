@@ -1968,6 +1968,14 @@ Builds the SCC **State Operational Summary** PowerPoint from a form at `/intel/s
 - **Plotly trap:** `date - timedelta(hours=12)` drops the hours; axis ranges need datetimes.
 - Tests: `tests/test_fire_season.py`. Not done: export, alerts, TFB days on a map.
 
+## Amending a day's FDR / Total Fire Bans (built 2026-12-30)
+- **`/intel/fdr` -> "Amend a day"**: all nine districts for one date, a rating and a ban Yes / No each, one
+  reason. Only values that differ from what the form loaded are saved, as ordinary `fdr_overrides`; the
+  one-value form (Multi Day, comments) is folded under "Amendments in force", where they are revoked.
+- The form does NOT reload on the page timer (it would wipe what is typed). Early forecasts are shown but left
+  blank, so choosing the same value records it. "Set blank bans to No" fills only the blanks.
+- Tests: `tests/test_fdr_amend.py`.
+
 ## FDR afternoon issue was thrown away (fixed 2026-12-30)
 - CFA stamps the afternoon forecast **"16:00 PM"** (24-hour time WITH PM). `%I` could not read it, so every day
   carrying it looked like the unissued placeholder and was not stored: no forecasts between about 4 pm and the

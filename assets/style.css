@@ -1487,6 +1487,17 @@ label { font-size: 13px; color: var(--text); display: block; margin-top: 8px; }
   background: #b00020; color: #fff; font-size: 11px; }
 .fdr-grid .fdr-multi { font-weight: 700; }
 .fdr-season td.fdr-cell { min-width: 52px; font-size: 12px; }
+.stats-filters.fdr-day { display: block; margin: 12px 0; }
+.fdr-day-row { display: grid; grid-template-columns: 190px 170px 130px 1fr; gap: 6px 14px;
+    align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.fdr-day-head { font-weight: 600; font-size: 13px; }
+.fdr-day-ban label { margin-right: 14px; }
+@media (max-width: 760px) {
+    .fdr-day-head { display: none; }
+    .fdr-day-row { grid-template-columns: 1fr 1fr; }
+    .fdr-day-ban::before { content: "Total Fire Ban "; display: block; font-size: 12px; color: var(--muted); }
+    .fdr-day-row > b, .fdr-day-row > .muted { grid-column: 1 / -1; }
+}
 
 /* /weather Warning areas: the live-GeoJSON and per-warning shapefile links
    (browser-default link blue is unreadable on the dark schemes). */
