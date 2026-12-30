@@ -487,6 +487,41 @@ def yes_no_value(lay, col, yes):
     return word.upper() if style.isupper() else word
 
 
+_BAN_RE = re.compile(r"\b(?:tfbs?|total fire bans?)\b", re.I)
+_STATEWIDE_RE = re.compile(r"\b(?:state\s*-?wide|whole (?:of )?(?:the )?state|"
+                           r"all (?:nine )?districts|entire state)\b", re.I)
+
+
+def ban_districts(comment):
+    """The districts a Comments cell says had a Total Fire Ban, or None when it
+    does not say so plainly. Only the sentence about the ban is read, and
+    anything in it beyond district names and joining words is refused. A
+    person's words come first, then this tool's own tagged segment."""
+    said, _, ours = (comment or "").partition(TAG)
+    return _named_bans(said) or _named_bans(ours)
+
+
+def _named_bans(text):
+    hits = [s for s in re.split(r"[.;|\n]+", text) if _BAN_RE.search(s)]
+    if len(hits) != 1:
+        return None
+    said = _BAN_RE.sub(" ", hits[0])
+    if _STATEWIDE_RE.search(said):
+        found, said = list(model.DISTRICTS), _STATEWIDE_RE.sub(" ", said)
+    else:
+        found = model.districts_in(said)
+        said = model.strip_districts(said)
+    rest = re.sub(r"(?i)\b(in|for|the|and|declared|districts?|was|were)\b", " ", said)
+    return found if found and not re.sub(r"[\s,/&+:()\-–—]+", "", rest) else None
+
+
+def ban_text(districts):
+    """"TFB in Mallee, Wimmera and Central" — how the workbook's own comments say it."""
+    names = [d for d in model.DISTRICTS if d in districts]
+    return "TFB in " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1
+                        else names[0])
+
+
 def merge_comment(existing, ours):
     """Keep a person's comment; replace only this tool's tagged segment."""
     base = re.sub(r"\s*(\|\s*)?" + re.escape(TAG) + r".*$", "", _text(existing),
@@ -597,6 +632,19 @@ def plan(lay, records, written, *, policy="latest", sep="/", force=False,
             want(f"{lay.tfb_col}{r}", d, _tfb_value(lay, rec, rec.tfb_any),
                  "Total Fire Ban")
         ours = rec.comment()
+        # The TFB column only says YES; Comments says which districts, unless a
+        # person already has. "So far" while any district is still unknown.
+        if rec.tfb_districts and lay.tfb_mode != "districts":
+            person = _named_bans(_text(lay.values.get(f"{lay.comment_col}{r}"))
+                                 .partition(TAG)[0])
+            if person is None or set(person) != set(rec.tfb_districts):
+                known = all(x.tfb_state == "confirmed" for x in rec.districts.values())
+                ours = "; ".join(filter(None, [
+                    ban_text(rec.tfb_districts)
+                    + ("" if known else " (other districts not confirmed)"), ours]))
+                if person is not None:
+                    p.review.append((d, "Comments and CFA name different Total Fire Ban "
+                                        f"districts (CFA: {ban_text(rec.tfb_districts)})"))
         blank = [n.split(":")[0] for n in notes if "left blank" in n]
         if blank:
             ours = (ours + "; " if ours else "") + \
@@ -622,7 +670,7 @@ def _tfb_value(lay, rec, status, districts=None):
 
 def _plan_forecast(lay, rec, d, r, want, comment, sep, suffix):
     """A day not yet started: CFA's current forecast, marked as such."""
-    wrote = False
+    wrote, bans = False, []
     for dist, col in lay.district_cols.items():
         dd = rec.districts[dist]
         if dd.state in ("conflict", "unrecognised") or len(dd.latest) != 1:
@@ -634,15 +682,15 @@ def _plan_forecast(lay, rec, d, r, want, comment, sep, suffix):
     # A day CFA has no issued forecast for yet (its placeholder fifth day)
     # gets nothing — a TFB "forecast" alone would look like more than it is.
     if wrote and lay.tfb_col and rec.tfb_forecast and lay.tfb_mode in ("any", "count"):
-        yes = [x.district for x in rec.districts.values() if x.tfb == model.TFB_YES]
-        v = _tfb_value(lay, rec, rec.tfb_forecast, yes)
+        bans = [x.district for x in rec.districts.values() if x.tfb == model.TFB_YES]
+        v = _tfb_value(lay, rec, rec.tfb_forecast, bans)
         want(f"{lay.tfb_col}{r}", d, f"{v}{suffix}", "TFB forecast", forecast=True)
         wrote = True
     if wrote:
         issued = rec.forecast_issued
         when = (datetime.fromisoformat(issued).strftime("%d/%m %H:%M")
                 if issued else None)
-        comment(d, r, "Forecast" + (f" (BoM issued {when})" if when else "")
+        comment(d, r, (ban_text(bans) + "; " if bans else "") + "Forecast" + (f" (BoM issued {when})" if when else "")
                 + " — future day, may change")
 
 

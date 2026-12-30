@@ -1968,6 +1968,13 @@ Builds the SCC **State Operational Summary** PowerPoint from a form at `/intel/s
 - **Plotly trap:** `date - timedelta(hours=12)` drops the hours; axis ranges need datetimes.
 - Tests: `tests/test_fire_season.py`. Not done: export, alerts, TFB days on a map.
 
+## FDR afternoon issue was thrown away (fixed 2026-12-30)
+- CFA stamps the afternoon forecast **"16:00 PM"** (24-hour time WITH PM). `%I` could not read it, so every day
+  carrying it looked like the unissued placeholder and was not stored: no forecasts between about 4 pm and the
+  next morning, and a rating changed after 1 pm on the day could be missed. `parse.issue_time` now reads it, and
+  only a day with NO "issued at" line is a placeholder (`DayFeed.has_stamp`). Real feed:
+  `tests/fixtures/cfa_tfbfdr_live_20261230_afternoon.xml`.
+
 ## Filling FDR gaps from the workbook (built 2026-12-30)
 - **`/intel/fdr` -> Workbook -> "Fill gaps from this workbook"**: ratings, Total Fire Bans and Multi Day are
   read out of an uploaded FDR Daily Statistics workbook (`app/modules/fdr/workbook_import.py`) into their own
@@ -1977,6 +1984,9 @@ Builds the SCC **State Operational Summary** PowerPoint from a form at `/intel/s
   that day, the feed wins. "Remove workbook values" undoes it; importing again replaces the days it holds.
 - **TFB districts come from Comments** ("TFB in Mallee and Wimmera"), because the TFB column is only YES / NO.
   Anything beyond district names and joining words is refused and listed, never guessed.
+- **The filled workbook names ban districts too**: `[FDR] TFB in Mallee and Wimmera` in Comments (feed and
+  corrections only), unless a person's comment already says the same; if it says different districts theirs is
+  kept, CFA's is added and the day is flagged for review.
 - Future days, the "Pick Rating" prompt and this tool's own "(forecast)" values are not read.
 - `workbook.records_for` resolves with `use_workbook=False`, so imported values are never written to a workbook.
 - **Never commit a real workbook**; the tests build their own. Tests: `tests/test_fdr_workbook_import.py`.

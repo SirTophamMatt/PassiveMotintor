@@ -90,6 +90,7 @@ class DayFeed:
     # does not: CFA lists a fifth day of "NO RATING" placeholders before the
     # Bureau has forecast it. Its ratings are not a forecast and are not stored.
     unissued: bool = False
+    has_stamp: bool = False          # an "issued at" line was there, readable or not
     ratings: dict = field(default_factory=dict)   # district -> DistrictRating
     tfb: dict = field(default_factory=dict)       # district -> TfbStatus
     text: str = ""
@@ -145,6 +146,8 @@ def issue_time(lines):
         if not m:
             continue
         txt = re.sub(r"\s+", " ", m.group(1)).strip().rstrip(".")
+        # The afternoon issue is stamped "16:00 PM": a 24-hour time with PM on it.
+        txt = re.sub(r"\b((?:00|1[3-9]|2[0-3]):\d\d)\s*[AP]M\b", r"\1", txt, flags=re.I)
         for fmt in _ISSUED_FORMATS:
             try:
                 return datetime.strptime(txt, fmt).replace(tzinfo=model.TZ)
@@ -322,9 +325,12 @@ def parse_feed(body, district_hint=None, fetched_at=None):
         ratings, tfb, problems = parse_day_text(lines, district_hint)
         res.days.append(DayFeed(
             valid_date=d, title=title, issued=issue_time(lines),
+            has_stamp=any(_ISSUED_RE.search(x) for x in lines),
             feed_time=_rfc822(item.findtext("pubDate")) or res.channel_issued,
             ratings=ratings, tfb=tfb, text="\n".join(lines), problems=problems))
     if any(d.issued for d in res.days):
         for d in res.days:
-            d.unissued = d.issued is None
+            # A stamp that cannot be read is still a stamp: only a day with none
+            # is the placeholder.
+            d.unissued = d.issued is None and not d.has_stamp
     return res
