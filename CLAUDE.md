@@ -1064,6 +1064,10 @@ what should I be watching* — and is useful **on its own, before anyone generat
 - **Live profile after deploying (2026-12-30): 21% of one core**, from ~170%. What was left: `storm.active_cells`
   grouped every cell ever tracked (now windowed inside the subquery) and the fire wall re-parsed the same burn-area
   shapes every 45 s (`fire_areas.metric_from_text` / `texts_overlap` remember them).
+- **Second live profile (25%):** the intel pass was the largest left. `WHERE time >= ? ORDER BY key, time` makes
+  SQLite walk the WHOLE table by the key index; write `ORDER BY +key, time`. And `_metric_record` could stamp a
+  returning BoM warning before its "cancelled" row, writing a copy every pass forever (now never earlier than the
+  last; old copies are removed on boot).
 - `/admin/cpu?seconds=20` says what is busy on the real server. Tests: `tests/test_cpu_cost.py`.
 
 ## Feedback form — bug reports & suggestions (built 2026-08-24)
