@@ -21,7 +21,16 @@ from app.config import emcop_enabled
 from app.modules.power import outages
 
 
-def load_timeseries(since=None):
+def load_timeseries(since=None, last=None):
+    """Statewide totals, oldest first: all of them, from `since` on, or the
+    `last` timedelta up to the newest reading. Pass one from a page: the whole
+    table is months of one-a-minute rows."""
+    if last is not None:
+        newest = database.read_df(
+            "SELECT MAX(timestamp) AS ts FROM power_timeseries").iloc[0]["ts"]
+        newest = pd.to_datetime(newest, errors="coerce")
+        if pd.notna(newest):
+            since = newest - last
     query = "SELECT timestamp, customers_off, power_dependant_off, planned, unplanned FROM power_timeseries"
     params = []
     if since is not None:

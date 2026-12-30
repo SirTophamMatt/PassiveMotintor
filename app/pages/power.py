@@ -443,7 +443,8 @@ def register_callbacks(app):
         Input("power-filters", "value"),
         Input("theme-store", "data"))
     def refresh(_, filters, dark):
-        df = power_data.load_timeseries()
+        df = power_data.load_timeseries(
+            last=max(w for _, w in TREND_WINDOWS))
         dark = bool(dark)
         events = power_data.outage_events()
         n_outages = len(events)

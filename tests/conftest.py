@@ -12,7 +12,7 @@ os.environ["UM_DATA_DIR"] = tempfile.mkdtemp(prefix="um-tests-")
 
 import pytest  # noqa: E402
 
-from app import config, database  # noqa: E402
+from app import config, database, shared_cache  # noqa: E402
 
 # The value shipped in app/config.py, read before any fixture can patch it —
 # tests/test_emcop_off.py asserts it is still False.
@@ -34,6 +34,7 @@ def db(monkeypatch, tmp_path):
     monkeypatch.setattr(database, "DB_FILE", path)
     monkeypatch.setattr(database, "BACKUP_DIR", str(tmp_path / "backups"))
     database.init_db()
+    shared_cache.reset_all()
     return path
 
 

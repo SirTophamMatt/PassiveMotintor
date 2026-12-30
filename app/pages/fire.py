@@ -17,6 +17,7 @@ from dash import Input, Output, dash_table, dcc, html
 from app import map_icons, ui
 from app.collector import manager
 from app.modules.fire import data as fire_data
+from app.shared_cache import shared
 
 MELB_CENTER = {"lat": -37.0, "lon": 145.0}
 
@@ -390,16 +391,32 @@ def _marker_hover(r):
     return txt
 
 
-def _trend_figure(df, dark):
-    if df.empty:
-        fig = px.line(title="Active events over time (no history yet)")
-        return ui.apply_theme(fig, dark)
-    # Split the old mixed "All active" line into Incidents vs Warnings totals.
+def _split_totals(df):
+    """Split the old mixed "All active" figure into Incidents and Warnings."""
     df = df.copy()
     df["warnings_total"] = df[["emergency_warnings", "watch_act",
                                "advice"]].fillna(0).sum(axis=1)
     df["incidents_total"] = (df["total_active"].fillna(0)
                              - df["warnings_total"]).clip(lower=0)
+    return df
+
+
+@shared(seconds=60)
+def _trend_history():
+    """The trend chart's rows, for every viewer (split BEFORE thinning, so an
+    incident peak is never a peak total minus another moment's warnings)."""
+    df = fire_data.load_fire_timeseries()
+    if df.empty:
+        return df
+    return ui.thin_history(_split_totals(df).drop(columns="id", errors="ignore"))
+
+
+def _trend_figure(df, dark):
+    if df.empty:
+        fig = px.line(title="Active events over time (no history yet)")
+        return ui.apply_theme(fig, dark)
+    if "incidents_total" not in df:
+        df = _split_totals(df)
     series = {"incidents_total": "Incidents", "active_fires": "Fires",
               "warnings_total": "Warnings", "emergency_warnings": "Emergency",
               "watch_act": "Watch & Act", "advice": "Advice"}
@@ -481,7 +498,7 @@ def register_callbacks(app):
             map_df = df
         burn_df = fire_data.burn_areas() if "burn" in layers else None
         map_fig = _map_figure(map_df, dark, burn_df)
-        trend_fig = _trend_figure(fire_data.load_fire_timeseries(), dark)
+        trend_fig = _trend_figure(_trend_history(), dark)
 
         cycles, last_hb = fire_data.heartbeat_summary()
         summary = f"{counts['total']} active event(s) state-wide. "

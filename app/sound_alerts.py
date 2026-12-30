@@ -40,6 +40,7 @@ from dash import ClientsideFunction, Input, Output, State, dcc, html
 
 from app import database
 from app.modules.flood import data as flood_data
+from app.shared_cache import shared
 
 log = logging.getLogger(__name__)
 
@@ -114,9 +115,7 @@ def _flood():
     levels = flood_data.load_flood_levels()
     if not levels:
         return []
-    latest = database.read_df(
-        "SELECT station_name, height_m, MAX(timestamp) AS ts "
-        "FROM flood_observations GROUP BY station_name")
+    latest = flood_data.latest_readings()
     out = []
     heights = pd.to_numeric(latest["height_m"], errors="coerce") \
         if not latest.empty else []
@@ -159,6 +158,13 @@ def _system():
 
 
 SOURCES = (_vicemergency, _bom, _flood, _pager, _system)
+
+
+@shared(seconds=15)
+def shared_events():
+    """`current_events` once per tick for every browser with sounds on (what is
+    NEW is decided in each browser, so they can all be given the same list)."""
+    return current_events()
 
 
 def current_events():
@@ -297,7 +303,7 @@ def register_callbacks(app):
     def refresh(_, enabled):
         # None (not no_update) when off, so the page forgets what it has seen
         # and switching back on seeds silently instead of replaying.
-        return current_events() if enabled else None
+        return shared_events() if enabled else None
 
     # Categories and volume are States, not Inputs: changing them affects the
     # next sound, it is not itself a reason to play one.

@@ -95,6 +95,38 @@ def stations_with_guides():
     return set(df["station_key"].tolist())
 
 
+# The newest row of every gauge, by SEEKING rather than scanning: the recursive
+# part steps through the distinct keys of idx_flood_obs_station_ts, then each
+# gauge's newest reading is the last entry under its key (id breaks a tie, so a
+# re-issued height at the same time wins).
+_LATEST_SQL = """
+WITH RECURSIVE gauges(k) AS (
+    SELECT MIN(LOWER(TRIM(station_name))) FROM flood_observations
+    UNION ALL
+    SELECT (SELECT MIN(LOWER(TRIM(station_name))) FROM flood_observations
+            WHERE LOWER(TRIM(station_name)) > gauges.k)
+    FROM gauges WHERE gauges.k IS NOT NULL)
+SELECT station_name, height_m, timestamp AS ts, catchment, tendency,
+       classification, time_day
+FROM flood_observations WHERE id IN (
+    SELECT (SELECT id FROM flood_observations
+            WHERE LOWER(TRIM(station_name)) = gauges.k
+            ORDER BY timestamp DESC, id DESC LIMIT 1)
+    FROM gauges WHERE gauges.k IS NOT NULL)
+ORDER BY station_name"""
+
+
+def latest_readings():
+    """The most recent reading of every gauge (station_name, height_m, ts,
+    catchment, tendency, classification, time_day).
+
+    Use this, never ``MAX(timestamp) ... GROUP BY station_name``: that reads
+    every observation ever stored (~1.5 s of CPU at 3M rows) and ran on every
+    open tab's 20 s tick, which helped get the VPS CPU-limited (2026-12-29).
+    """
+    return database.read_df(_LATEST_SQL)
+
+
 def station_latest(station_key):
     """Most recent observation row for a station (matched case-insensitively),
     or None."""
@@ -140,16 +172,23 @@ def classify_station(latest_height, levels):
     return 4, "Below flood level", "#9aa0a6"
 
 
+def located(df, how="inner"):
+    """Rows of `df` with their gauge's latitude / longitude (gauge_coords).
+    ``how="left"`` keeps gauges with no coordinates."""
+    coords = database.read_df(
+        "SELECT station_key, latitude, longitude FROM gauge_coords "
+        "WHERE latitude IS NOT NULL AND longitude IS NOT NULL")
+    keys = df["station_name"].astype(str).str.strip().str.lower()
+    return (df.assign(station_key=keys)
+            .merge(coords, on="station_key", how=how)
+            .drop(columns="station_key"))
+
+
 def map_gauges():
     """Latest reading for every gauge that has coordinates (gauge_coords),
     classified by flood level. Returns a DataFrame with station_name, height_m,
     latitude, longitude, priority, label, colour — for the map layers."""
-    df = database.read_df(
-        "SELECT o.station_name, o.height_m, g.latitude, g.longitude "
-        "FROM (SELECT station_name, height_m, MAX(timestamp) AS ts "
-        "      FROM flood_observations GROUP BY station_name) o "
-        "JOIN gauge_coords g ON g.station_key = LOWER(TRIM(o.station_name)) "
-        "WHERE g.latitude IS NOT NULL AND g.longitude IS NOT NULL")
+    df = located(latest_readings()[["station_name", "height_m"]])
     if df.empty:
         return df
     levels = load_flood_levels()
@@ -163,28 +202,9 @@ def map_gauges():
     return df
 
 
-def flooding_station_count(event=None):
+def flooding_station_count():
     """Number of stations whose most recent reading exceeds their minor level."""
-    query = "SELECT station_name, height_m, timestamp FROM flood_observations"
-    params = []
-    if event:
-        query += " WHERE event = ?"
-        params.append(event)
-    df = database.read_df(query, params)
-    if df.empty:
-        return 0
-    levels = load_flood_levels()
-    if not levels:
-        return 0
-    df = df.sort_values("timestamp")
-    latest = df.groupby("station_name").tail(1)
-    count = 0
-    for _, row in latest.iterrows():
-        lv = levels.get(str(row["station_name"]).strip().lower())
-        priority, _, _ = classify_station(row["height_m"], lv)
-        if priority < 4:
-            count += 1
-    return count
+    return flooding_breakdown()["minor"]
 
 
 def flooding_breakdown():
@@ -194,17 +214,13 @@ def flooding_breakdown():
 
     Kept separate from the levels rather than collapsed into one "flooding"
     number because the levels ask for different responses — a single total lets
-    one Major hide behind a dozen Minors. Uses the same MAX(timestamp) GROUP BY
-    as map_gauges (SQLite returns the row owning the max) instead of reading
-    every observation into pandas, which matters at ~1.4M rows.
+    one Major hide behind a dozen Minors.
     """
     empty = {"minor": 0, "moderate": 0, "major": 0, "total_gauges": 0}
     levels = load_flood_levels()
     if not levels:
         return empty
-    latest = database.read_df(
-        "SELECT station_name, height_m, MAX(timestamp) AS ts "
-        "FROM flood_observations GROUP BY station_name")
+    latest = latest_readings()
     if latest.empty:
         return empty
     heights = pd.to_numeric(latest["height_m"], errors="coerce")
@@ -227,9 +243,7 @@ def current_flooding_stations(max_stations=12):
     levels = load_flood_levels()
     if not levels:
         return []
-    latest = database.read_df(
-        "SELECT station_name, height_m, MAX(timestamp) AS ts "
-        "FROM flood_observations GROUP BY station_name")
+    latest = latest_readings()
     if latest.empty:
         return []
     flooding = []
@@ -245,7 +259,8 @@ def current_flooding_stations(max_stations=12):
     for _, station, label, colour, lv in flooding[:max_stations]:
         hist = database.read_df(
             "SELECT timestamp, height_m FROM flood_observations "
-            "WHERE station_name = ? ORDER BY timestamp", [station])
+            "WHERE LOWER(TRIM(station_name)) = ? ORDER BY timestamp",
+            [str(station).strip().lower()])
         hist["timestamp"] = pd.to_datetime(hist["timestamp"], format="ISO8601", errors="coerce")
         hist["height_m"] = pd.to_numeric(hist["height_m"], errors="coerce")
         hist = hist.dropna(subset=["height_m"])

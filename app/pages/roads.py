@@ -16,6 +16,7 @@ from dash import Input, Output, dash_table, dcc, html
 from app import map_icons, ui
 from app.collector import manager
 from app.modules.roads import data as roads_data
+from app.shared_cache import shared
 
 VIC_CENTER = {"lat": -37.0, "lon": 145.0}
 
@@ -208,6 +209,13 @@ def _type_figure(bd, dark):
     return ui.apply_theme(fig, dark)
 
 
+@shared(seconds=60)
+def _trend_history():
+    """The trend chart's rows, for every viewer."""
+    df = roads_data.load_road_timeseries()
+    return df if df.empty else ui.thin_history(df.drop(columns="id", errors="ignore"))
+
+
 def _trend_figure(df, dark):
     if df.empty:
         return ui.apply_theme(
@@ -284,7 +292,7 @@ def register_callbacks(app):
         type_options = roads_data.type_options()
         map_fig = _map_figure(df, dark)
         type_fig = _type_figure(roads_data.type_breakdown(df), dark)
-        trend_fig = _trend_figure(roads_data.load_road_timeseries(), dark)
+        trend_fig = _trend_figure(_trend_history(), dark)
 
         if type_options:
             note = f"{len(type_options)} type(s) seen in this dataset."

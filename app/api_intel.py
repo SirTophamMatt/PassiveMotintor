@@ -332,20 +332,17 @@ def _floods():
     `station_key` is a lowercased `station_name`, so the join folds case —
     matching on the raw name alone loses gauges to casing drift.
     """
+    from app.modules.flood import data as flood_data
     df = database.read_df("""
         SELECT fo.station_name, fo.catchment, fo.height_m, fo.tendency,
-               fo.classification, fo.time_day, fo.timestamp,
+               fo.classification, fo.time_day, fo.ts AS timestamp,
                gc.latitude, gc.longitude,
                fl.minor, fl.moderate, fl.major
-        FROM flood_observations fo
-        JOIN gauge_coords gc ON gc.station_key = lower(fo.station_name)
+        FROM (%s) fo
+        JOIN gauge_coords gc ON gc.station_key = lower(trim(fo.station_name))
         LEFT JOIN flood_levels fl ON fl.station_key = gc.station_key
-        JOIN (SELECT station_name, MAX(timestamp) AS newest
-              FROM flood_observations GROUP BY station_name) latest
-          ON latest.station_name = fo.station_name
-         AND latest.newest = fo.timestamp
-        GROUP BY fo.station_name
-    """)
+        ORDER BY fo.station_name
+    """ % flood_data._LATEST_SQL)
 
     out = []
     for row in df.to_dict("records"):
