@@ -819,7 +819,9 @@ def records_for(lay, start=None, end=None, cfg=None, now=None):
     hi = min(lay.last_date, model.as_date(end)) if end else lay.last_date
     if lo > hi:
         return {}
-    return resolve.resolve_range(lo, hi, cfg=cfg, now=now)
+    # Imported workbook values are left out: only the feed and corrections are
+    # ever written to a workbook.
+    return resolve.resolve_range(lo, hi, cfg=cfg, now=now, use_workbook=False)
 
 
 def update_file(path, *, run_id=None, cfg=None, dry_run=False, force=False,

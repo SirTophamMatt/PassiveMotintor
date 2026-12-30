@@ -1968,6 +1968,19 @@ Builds the SCC **State Operational Summary** PowerPoint from a form at `/intel/s
 - **Plotly trap:** `date - timedelta(hours=12)` drops the hours; axis ranges need datetimes.
 - Tests: `tests/test_fire_season.py`. Not done: export, alerts, TFB days on a map.
 
+## Filling FDR gaps from the workbook (built 2026-12-30)
+- **`/intel/fdr` -> Workbook -> "Fill gaps from this workbook"**: ratings, Total Fire Bans and Multi Day are
+  read out of an uploaded FDR Daily Statistics workbook (`app/modules/fdr/workbook_import.py`) into their own
+  table, `fdr_workbook_values`. The preview says how many it would fill, agree, differ or could not use.
+- **`resolve` uses them last:** only where the feed has no confirmed answer (none / preliminary / unrecognised).
+  Never over a confirmed feed value or a correction, and never to settle a conflict. If the feed later confirms
+  that day, the feed wins. "Remove workbook values" undoes it; importing again replaces the days it holds.
+- **TFB districts come from Comments** ("TFB in Mallee and Wimmera"), because the TFB column is only YES / NO.
+  Anything beyond district names and joining words is refused and listed, never guessed.
+- Future days, the "Pick Rating" prompt and this tool's own "(forecast)" values are not read.
+- `workbook.records_for` resolves with `use_workbook=False`, so imported values are never written to a workbook.
+- **Never commit a real workbook**; the tests build their own. Tests: `tests/test_fdr_workbook_import.py`.
+
 ## Power outage IDs + suburb boundaries (built 2026-11-04)
 - **One EM-COP table row = one outage.** The scraper used to split each row into one
   `power_outages` row per locality and keep nothing linking them, so a 12-suburb outage read as

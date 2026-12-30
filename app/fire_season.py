@@ -38,6 +38,7 @@ def season_label(year):
 def _first_date():
     df = database.read_df(
         "SELECT MIN(d) AS d FROM (SELECT MIN(valid_date) AS d FROM fdr_forecasts "
+        "UNION ALL SELECT MIN(valid_date) FROM fdr_workbook_values "
         "UNION ALL SELECT MIN(valid_date) FROM fdr_overrides WHERE active = 1 "
         "AND field IN ('rating', 'tfb'))")
     value = None if df.empty else df.iloc[0]["d"]
@@ -67,6 +68,7 @@ def _day(dd):
         "why": why,
         "change": dd.multi_detail if ok and dd.multi else None,
         "corrected": dd.source == "override" or dd.tfb_source == "override",
+        "workbook": dd.source == "workbook",
         "source": dd.source,
     }
 
@@ -91,7 +93,7 @@ def _forecast_check(days, cells):
             if actual is None:
                 continue
             source = row[i]["source"]
-            if source not in resolve.SOURCE_PRIORITY:      # corrected by hand
+            if source not in resolve.SOURCE_PRIORITY:      # corrected, or from the workbook
                 source = resolve.SOURCE_PRIORITY[0]
             revisions = by.get((d.isoformat(), district, source), [])
             for o, at in zip(out, moments):
@@ -146,6 +148,7 @@ def build(year, now=None):
         "totals": totals, "ongoing": end == now.date(), "partial": start == first
         and (start.month, start.day) != (7, 1),
         "missing": sum(c["rank"] is None for row in cells.values() for c in row),
+        "workbook": sum(c["workbook"] for row in cells.values() for c in row),
         "bans_unknown": sum(c["ban"] is None for row in cells.values() for c in row),
         "check": _forecast_check(days, cells), "worst": _worst(days, cells),
     }
