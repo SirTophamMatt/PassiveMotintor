@@ -291,19 +291,26 @@ def _metric_prev_all(hazard, metric):
 
 def _metric_record(hazard, entity_key, metric, value=None, label=None, ts=None):
     """Append a metric observation, but ONLY when it differs from the last one.
-    That keeps intel_metrics proportional to change, not to poll frequency."""
+    That keeps intel_metrics proportional to change, not to poll frequency.
+
+    Never stamped before the last one: a warning that came back was recorded at
+    its original first_seen, so its older "cancelled" row stayed the latest and
+    a new row was written on every pass."""
+    ts = _stamp(ts or _now())
     prev = _metric_prev(hazard, entity_key, metric)
     if prev is not None:
-        prev_value, prev_label, _ = prev
+        prev_value, prev_label, prev_ts = prev
         same_value = (prev_value is None and value is None) or (
             prev_value is not None and value is not None
             and abs(prev_value - value) < 1e-9)
         if same_value and (prev_label or None) == (label or None):
             return False
+        if prev_ts is not None:
+            ts = max(ts, _stamp(prev_ts))
     database.insert_rows("intel_metrics", [{
         "hazard": hazard, "entity_key": str(entity_key), "metric": metric,
         "value": value, "label": label,
-        "ts": _stamp(ts or _now()),
+        "ts": ts,
     }])
     return True
 
@@ -750,12 +757,14 @@ def _reported_by_location(locations, first_seen):
 
 def _detect_storm(cfg, cutoff):
     """Storm cells changing class between radar frames (storm_cells keeps one
-    row per cell per frame, so this is a true frame-to-frame diff)."""
+    row per cell per frame, so this is a true frame-to-frame diff). The `+` in
+    ORDER BY is load-bearing here and in `_detect_rainfall`: without it SQLite
+    walks the whole table in index order to save itself a sort."""
     settings = cfg["intel"]
     df = database.read_df(
         "SELECT cell_id, radar_id, frame_ts, classification, speed_kmh, "
         "bearing_deg, area_km2, max_level, latitude, longitude "
-        "FROM storm_cells WHERE frame_ts >= ? ORDER BY cell_id, frame_ts",
+        "FROM storm_cells WHERE frame_ts >= ? ORDER BY +cell_id, frame_ts",
         [_stamp(_now() - timedelta(minutes=int(settings["lookback_minutes"])))])
     if df.empty:
         return
@@ -936,7 +945,7 @@ def _detect_rainfall(cfg, cutoff):
     start = _stamp(_now() - timedelta(minutes=window))
     df = database.read_df(
         "SELECT wmo, name, rain_since_9am_mm, obs_time FROM rainfall_aws "
-        "WHERE obs_time >= ? ORDER BY wmo, obs_time", [start])
+        "WHERE obs_time >= ? ORDER BY +wmo, obs_time", [start])
     if df.empty:
         return
     df["rain_since_9am_mm"] = pd.to_numeric(df["rain_since_9am_mm"],

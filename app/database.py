@@ -245,6 +245,8 @@ CREATE TABLE IF NOT EXISTS rainfall_aws (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_rainfall_aws_unique
     ON rainfall_aws (wmo, obs_time);
+CREATE INDEX IF NOT EXISTS idx_rainfall_aws_obs
+    ON rainfall_aws (obs_time);
 CREATE INDEX IF NOT EXISTS idx_rainfall_aws_time ON rainfall_aws (timestamp);
 
 -- One row per weather collection cycle: KPI counts + continuity heartbeat.
@@ -1051,6 +1053,12 @@ def init_db(backup=True):
                      "WHERE hazard = 'fire' AND metric = 'warning_level'")
         conn.execute("UPDATE intel_metrics SET hazard = 'warning' "
                      "WHERE hazard = 'fire' AND metric = 'warning_level'")
+        # Identical copies written once a minute for a BoM warning that left
+        # the feed and came back (2026-12-30). The newest copy stays, so every
+        # entity's latest state is unchanged.
+        conn.execute("DELETE FROM intel_metrics WHERE id NOT IN ("
+                     "SELECT MAX(id) FROM intel_metrics "
+                     "GROUP BY hazard, entity_key, metric, value, label, ts)")
         conn.commit()
     finally:
         conn.close()

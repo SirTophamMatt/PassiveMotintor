@@ -239,3 +239,47 @@ def test_a_stored_shape_is_parsed_once(monkeypatch):
     assert not fire_areas.texts_overlap(text, far)
     monkeypatch.setattr(fire_areas, "to_metric", lambda g: pytest.fail("parsed again"))
     assert fire_areas.metric_from_text(text) is first
+
+
+# --- the intel pass (second profile, 2026-12-30) -------------------------------
+def test_storm_and_rain_detectors_read_only_their_window(db, monkeypatch):
+    seen, real = [], database.read_df
+    monkeypatch.setattr(database, "read_df",
+                        lambda sql, params=(): seen.append((sql, params)) or real(sql, params))
+    cfg = load_config()
+    intel_feed._detect_storm(cfg, NOW)
+    intel_feed._detect_rainfall(cfg, NOW)
+    assert len(seen) == 2
+    for sql, params in seen:
+        plan = _plan(sql, params)
+        assert not [p for p in plan if p.startswith("SCAN")], plan
+
+
+def test_a_warning_that_comes_back_is_recorded_once(db):
+    def state(active, last_seen):
+        with sqlite3.connect(database.DB_FILE) as conn:
+            conn.execute("UPDATE weather_warnings SET active = ?, last_seen = ?",
+                         (active, _ts(last_seen)))
+        for _ in range(3):
+            intel_feed.detect()
+        return database.read_df("SELECT label FROM intel_metrics "
+                                "WHERE metric = 'active' ORDER BY id")["label"].tolist()
+
+    database.insert_rows("weather_warnings", [{
+        "warning_id": "W1", "title": "Severe", "issue_time": _ts(100),
+        "first_seen": _ts(100), "last_seen": _ts(60), "active": 1}])
+    assert state(1, 60) == ["active"]
+    assert state(0, 50) == ["active", "cancelled"]
+    assert state(1, 20) == ["active", "cancelled", "active"]
+    assert state(0, 10) == ["active", "cancelled", "active", "cancelled"]
+
+
+def test_old_copies_are_removed_and_the_latest_state_kept(db):
+    row = {"hazard": "weather", "entity_key": "W1", "metric": "active", "ts": _ts(60)}
+    on, off = {**row, "value": 1, "label": "active"}, {**row, "value": 0, "label": "cancelled"}
+    for r in (on, off, on, on, on):
+        database.insert_rows("intel_metrics", [r])
+    before = intel_feed._metric_prev_all("weather", "active")
+    database.init_db()
+    assert len(database.read_df("SELECT id FROM intel_metrics")) == 2
+    assert intel_feed._metric_prev_all("weather", "active") == before
