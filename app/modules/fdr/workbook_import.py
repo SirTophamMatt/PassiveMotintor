@@ -7,7 +7,6 @@ one only where CFA's feed left no confirmed answer, so a workbook value never
 replaces what the feed or a correction says, and importing again is harmless.
 """
 import os
-import re
 import tempfile
 from dataclasses import dataclass, field
 
@@ -26,29 +25,6 @@ class Reading:
     ban_fills: int = 0        # district-days of TFB status only the workbook has
     agree: int = 0
     differ: list = field(default_factory=list)      # [(date, district, what, ours, workbook)]
-
-
-_BAN_RE = re.compile(r"\b(?:tfbs?|total fire bans?)\b", re.I)
-_STATEWIDE_RE = re.compile(r"\b(?:state\s*-?wide|whole (?:of )?(?:the )?state|"
-                           r"all (?:nine )?districts|entire state)\b", re.I)
-
-
-def ban_districts(comment):
-    """The districts a Comments cell says had a Total Fire Ban, or None when it
-    does not say so plainly. Only the sentence about the ban is read, and
-    anything in it beyond district names and joining words is refused."""
-    text = re.sub(re.escape(workbook.TAG) + r".*$", "", comment or "", flags=re.S)
-    hits = [s for s in re.split(r"[.;|\n]+", text) if _BAN_RE.search(s)]
-    if len(hits) != 1:
-        return None
-    said = _BAN_RE.sub(" ", hits[0])
-    if _STATEWIDE_RE.search(said):
-        found, said = list(model.DISTRICTS), _STATEWIDE_RE.sub(" ", said)
-    else:
-        found = model.districts_in(said)
-        said = model.strip_districts(said)
-    rest = re.sub(r"(?i)\b(in|for|the|and|declared|districts?|was|were)\b", " ", said)
-    return found if found and not re.sub(r"[\s,/&+:()\-–—]+", "", rest) else None
 
 
 def _yes_no(v):
@@ -86,12 +62,12 @@ def _extract(lay, out, today, suffix):
             if flag == "NO":
                 bans = []
             elif flag == "YES":
-                bans = ban_districts(cell(lay.comment_col, r))
+                bans = workbook.ban_districts(cell(lay.comment_col, r))
                 if bans is None:
                     out.skipped.append((d, "a Total Fire Ban, but Comments does not say "
                                            "plainly which districts"))
         elif lay.tfb_mode == "districts" and text:
-            bans = ban_districts("TFB " + text)
+            bans = workbook.ban_districts("TFB " + text)
             if bans is None:
                 out.skipped.append((d, f"Total Fire Ban {text[:60]!r} not understood"))
         if bans is not None:

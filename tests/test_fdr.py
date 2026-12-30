@@ -598,7 +598,7 @@ def test_rating_changed_today_records_latest_and_when(db, wb_path):
     ws = openpyxl.load_workbook(wb_path)["Sheet1"]
     assert ws[f"{COL['Central']}{r}"].value == "Extreme"        # High -> Extreme
     assert ws[f"D{r}"].value == "YES"
-    assert ws[f"P{r}"].value == ("[FDR] Central: High → Extreme at 13:30 "
+    assert ws[f"P{r}"].value == ("[FDR] TFB in Mallee and Wimmera; Central: High → Extreme at 13:30 "
                                  "(changed during the day)")
     reasons = {c.cell: c.reason for c in res.plan.changes}
     assert "amended" in reasons[f"{COL['Central']}{r}"]
@@ -788,3 +788,29 @@ def test_fdr_callbacks_need_the_intel_password(db):
                    {"id": "fdr-fetch", "property": "n_clicks", "value": 1}],
         "changedPropIds": ["fdr-fetch.n_clicks"], "state": []})
     assert r.status_code == 204           # PreventUpdate: nothing ran
+
+
+# --------------------------------------------------------------------------- #
+# CFA's afternoon issue: "16:00 PM"
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("stamp,want", [
+    ("05:30 AM", (5, 30)), ("04:00 PM", (16, 0)), ("12:15 PM", (12, 15)),
+    ("16:00 PM", (16, 0)), ("13:30 PM", (13, 30)), ("00:10 AM", (0, 10)), ("16:00", (16, 0))])
+def test_issue_time_reads_24_hour_times_with_pm(stamp, want):
+    t = parse.issue_time([f"Bureau of Meteorology forecast issued at: "
+                          f"Wednesday, 30 December 2026 {stamp}"])
+    assert (t.hour, t.minute) == want
+
+
+def test_live_afternoon_feed_keeps_every_forecast_day():
+    res = parse.parse_feed(load_fixture("cfa_tfbfdr_live_20261230_afternoon.xml"),
+                           fetched_at=at(date(2026, 12, 30), 16, 53))
+    assert [d.unissued for d in res.days] == [False] * 5
+    assert [d.issued.hour for d in res.days] == [5, 16, 16, 16, 16]
+    assert res.days[1].ratings["North East"].ratings == ["High"]
+
+
+def test_a_stamp_that_cannot_be_read_is_not_a_placeholder():
+    body = load_fixture("cfa_tfbfdr_live_20261230_afternoon.xml").replace(b"16:00 PM", b"late")
+    res = parse.parse_feed(body, fetched_at=at(date(2026, 12, 30), 16, 53))
+    assert not any(d.unissued for d in res.days)

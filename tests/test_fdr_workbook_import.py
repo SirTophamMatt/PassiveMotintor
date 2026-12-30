@@ -57,6 +57,9 @@ def fresh():
     ("Windy. Total Fire Ban for the Central district; crews on standby", ["Central"]),
     ("Statewide TFB", model.DISTRICTS),
     ("TFB in Mallee | [FDR] Central: High → Extreme at 13:30", ["Mallee"]),
+    ("Hot | [FDR] TFB in Mallee and Central; Central: High → Extreme at 13:30",
+     ["Mallee", "Central"]),
+    ("[FDR] TFB in Mallee (other districts not confirmed)", None),
     ("TFB in Mallee but not Wimmera", None),
     ("TFB in part of Mallee", None),
     ("TFB", None),
@@ -64,7 +67,7 @@ def fresh():
     (None, None),
 ])
 def test_ban_districts_are_read_plainly_or_not_at_all(text, want):
-    assert wi.ban_districts(text) == want
+    assert workbook.ban_districts(text) == want
 
 
 def test_fills_only_what_the_feed_did_not_settle(db):
@@ -157,3 +160,40 @@ def test_preview_words(db):
     r = wi.read(book((D, "NO", "NO", {"*": "High"}, None)), "b.xlsx", NOW)
     assert "9 missing rating(s) and 9 missing" in str(intel_page.import_view(r))
     assert store.workbook_import_info() is None                  # a preview stores nothing
+
+
+def filled_comment(tmp_path, comment, tfb=None, now=NOW, day=D):
+    path = tmp_path / "w.xlsx"
+    path.write_bytes(book((D - timedelta(1), "NO", "NO", {}, None),
+                          (day, tfb, None, {"*": None}, comment)))
+    lay = workbook.inspect(str(path))
+    p = workbook.plan(lay, workbook.records_for(lay, now=now), {})
+    cells = {c.cell: c.new for c in p.changes if c.valid_date == day}
+    r = lay.rows[day]
+    return cells.get(f"{lay.tfb_col}{r}"), cells.get(f"{lay.comment_col}{r}"), p.review
+
+
+def test_filled_workbook_names_the_ban_districts(db, tmp_path):
+    for k in model.DISTRICTS:
+        feed(D, k, "Extreme", "YES" if k in ("Mallee", "Wimmera") else "NO")
+    assert filled_comment(tmp_path, None)[:2] == ("YES", "[FDR] TFB in Mallee and Wimmera")
+    # Already said by a person: nothing to add.
+    assert filled_comment(tmp_path, "TFB in Wimmera and Mallee")[1] is None
+    # Said differently: theirs is kept, CFA's added, and it is flagged.
+    _, text, review = filled_comment(tmp_path, "TFB in Wimmera", "YES")
+    assert text == "TFB in Wimmera | [FDR] TFB in Mallee and Wimmera"
+    assert any("different Total Fire Ban districts" in n for _, n in review)
+
+
+def test_ban_comment_says_when_districts_are_unknown(db, tmp_path):
+    feed(D, "Mallee", "Extreme", "YES")
+    assert filled_comment(tmp_path, None)[1] == (
+        "[FDR] TFB in Mallee (other districts not confirmed)")
+
+
+def test_ban_declared_for_tomorrow_is_in_the_forecast_comment(db, tmp_path):
+    day = NOW.date() + timedelta(1)
+    for k in model.DISTRICTS:
+        feed(day, k, "Extreme", "YES" if k == "Mallee" else "NO", seen=NOW)
+    tfb, text, _ = filled_comment(tmp_path, None, day=day)
+    assert tfb == "YES (forecast)" and text.startswith("[FDR] TFB in Mallee; Forecast")

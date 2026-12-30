@@ -140,7 +140,8 @@ def body():
             html.P(["Upload the FDR Daily Statistics workbook to see exactly which cells "
                     "would change, then download the filled copy. Days that have started "
                     "get confirmed values; if a rating changed during the day the latest "
-                    "is recorded and Comments says when it changed. Days still to come "
+                    "is recorded and Comments says when it changed. A Total Fire Ban is YES, "
+                    "with its districts named in Comments. Days still to come "
                     "get CFA's current forecast marked ", html.Code("(forecast)"),
                     " — it may change, is replaced when the day starts, and is not "
                     "counted by the summary table. Formulas, formatting, dropdowns and "
