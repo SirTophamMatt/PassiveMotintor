@@ -271,9 +271,7 @@ def flood_rows(ctx):
     from app.modules.flood import data as fdata
     from app.modules.flood import trend
     levels = fdata.load_flood_levels()
-    latest = database.read_df(
-        "SELECT station_name, height_m, MAX(timestamp) AS ts "
-        "FROM flood_observations GROUP BY station_name")
+    latest = fdata.latest_readings()
     if latest.empty:
         raise LookupError("no flood gauge readings stored")
     fresh = (ctx.now - timedelta(hours=24)).strftime(_TS)

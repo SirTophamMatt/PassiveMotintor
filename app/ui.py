@@ -1,5 +1,6 @@
 # Passive Monitor — Copyright (c) 2026 SirTophamMatt. All rights reserved.
 """Shared UI helpers: KPI cards, figure theming, table styles."""
+import pandas as pd
 from dash import html
 
 # dcc.Graph `config` for map figures. Plotly disables mouse-wheel zoom on
@@ -27,6 +28,25 @@ def apply_theme(fig, dark):
         ),
     )
     return fig
+
+
+def thin_history(df, points=1200, keep=pd.Timedelta(days=1)):
+    """A trend chart's history, small enough to send on every refresh: the last
+    `keep` in full, everything older as the PEAK of each of about `points` equal
+    time buckets (a chart is ~1,000 px wide). A row per 3-minute cycle for months
+    was a 13 MB response per viewer per minute. `df` needs a `timestamp` column;
+    the other columns must be numeric."""
+    if len(df) <= points:
+        return df
+    df = df.dropna(subset=["timestamp"]).sort_values("timestamp")
+    recent = df["timestamp"] > df["timestamp"].iloc[-1] - keep
+    old = df[~recent]
+    if len(old) <= points:
+        return df
+    start = old["timestamp"].iloc[0]
+    width = (old["timestamp"].iloc[-1] - start) / points
+    peaks = old.groupby((old["timestamp"] - start) // width).max()
+    return pd.concat([peaks, df[recent]], ignore_index=True)
 
 
 def kpi_card(label, value, accent=None):

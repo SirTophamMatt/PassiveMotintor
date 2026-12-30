@@ -287,7 +287,8 @@ def build_overview_pdf():
         story.append(Spacer(1, 5 * mm))
 
     # --- Power trend + map ----------------------------------------------------
-    df = power_data.load_timeseries()
+    df = power_data.load_timeseries(
+        last=pd.Timedelta(days=1))
     if not df.empty:
         now_ts = df["timestamp"].max()
         window = next((w for t, w in power_page.TREND_WINDOWS if t == "Past 24 Hours"),

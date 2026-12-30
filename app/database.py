@@ -68,6 +68,9 @@ CREATE INDEX IF NOT EXISTS idx_flood_obs_event ON flood_observations (event);
 -- automatically — it takes ~2 s to build on 1.4M rows.
 CREATE INDEX IF NOT EXISTS idx_flood_obs_station_ts
     ON flood_observations (LOWER(TRIM(station_name)), timestamp);
+-- "Every gauge since <time>" (the 60 s intel pass, the storm wall, the flood
+-- page, replay). Without it those read the whole table for the last 3 hours.
+CREATE INDEX IF NOT EXISTS idx_flood_obs_ts ON flood_observations (timestamp);
 
 -- One row per collection cycle, proving the monitor was running even when no
 -- new observations arrived (the "heartbeat").

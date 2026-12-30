@@ -274,6 +274,21 @@ def _metric_prev(hazard, entity_key, metric):
     return _num(row["value"]), row["label"], _parse_ts(row["ts"])
 
 
+def _metric_prev_all(hazard, metric):
+    """`_metric_prev` for every entity of a hazard in ONE query:
+    {entity_key: (value, label, ts string)}. A detector that walks a table
+    which only grows must use this: a query per row over every road disruption
+    ever stored took longer than the 60 s between passes (2026-12-29)."""
+    df = database.read_df(
+        "SELECT entity_key, value, label, ts FROM ("
+        "  SELECT entity_key, value, label, ts, ROW_NUMBER() OVER ("
+        "    PARTITION BY entity_key ORDER BY ts DESC, id DESC) AS rn"
+        "  FROM intel_metrics WHERE hazard = ? AND metric = ?) WHERE rn = 1",
+        [hazard, metric])
+    return {k: (_num(v), label, ts) for k, v, label, ts in
+            zip(df["entity_key"], df["value"], df["label"], df["ts"])}
+
+
 def _metric_record(hazard, entity_key, metric, value=None, label=None, ts=None):
     """Append a metric observation, but ONLY when it differs from the last one.
     That keeps intel_metrics proportional to change, not to poll frequency."""
@@ -408,16 +423,18 @@ def _detect_flood(cfg, cutoff):
     if df.empty:
         return
     df["height_m"] = pd.to_numeric(df["height_m"], errors="coerce")
-    df = df.dropna(subset=["height_m"])
+    # Parsed as a column: one row at a time was most of this detector's cost.
+    df["timestamp"] = pd.to_datetime(df["timestamp"], format="ISO8601",
+                                     errors="coerce")
+    df = df.dropna(subset=["height_m", "timestamp"])
     coords = _gauge_coords()
 
     for station, group in df.groupby("station_name"):
         level = levels.get(str(station).strip().lower())
         if not level:
             continue
-        readings = [(_parse_ts(r["timestamp"]), float(r["height_m"]))
-                    for _, r in group.iterrows()]
-        readings = [r for r in readings if r[0] is not None]
+        readings = [(ts.to_pydatetime(), float(h)) for ts, h in
+                    zip(group["timestamp"], group["height_m"])]
         if len(readings) < 2:
             continue
         station_key = str(station).strip().lower()
@@ -793,6 +810,7 @@ def _detect_weather(cfg, cutoff):
         "issue_time, first_seen, last_seen, active FROM weather_warnings")
     if df.empty:
         return
+    known = _metric_prev_all("weather", "active")
     for _, row in df.iterrows():
         warning_id = row.get("warning_id")
         if not warning_id:
@@ -804,6 +822,9 @@ def _detect_weather(cfg, cutoff):
         first_seen = _parse_ts(row.get("first_seen"))
 
         if not active:
+            before = known.get(str(warning_id))
+            if before is not None and before[:2] == (0, "cancelled"):
+                continue    # already recorded as over
             cleared = _parse_ts(row.get("last_seen"))
             prev = _metric_prev("weather", warning_id, "active")
             _metric_record("weather", warning_id, "active", 0, "cancelled",
@@ -851,6 +872,10 @@ def _detect_weather(cfg, cutoff):
                    url=url)
 
 
+def _is_closed(row):
+    return bool(_num(row.get("is_closure"))) and not _num(row.get("resolved"))
+
+
 def _detect_roads(cfg, cutoff):
     """Road closures opening and clearing (road_disruptions is an upsert, so
     the closure state is tracked through intel_metrics)."""
@@ -860,12 +885,19 @@ def _detect_roads(cfg, cutoff):
         "last_seen, resolved FROM road_disruptions")
     if df.empty:
         return
-    for _, row in df.iterrows():
+    known = _metric_prev_all("roads", "closed")
+    for row in df.to_dict("records"):
         key = row.get("source_id")
         if not key:
             continue
+        # Nearly every row is a disruption that ended long ago and is already
+        # recorded as such: nothing to write or report, so no more work.
+        before = known.get(str(key))
+        if before is not None and before[0] is not None and \
+                bool(before[0]) == _is_closed(row):
+            continue
         road = row.get("road_name") or row.get("location") or "Road"
-        closed = int(row.get("is_closure") or 0) and not int(row.get("resolved") or 0)
+        closed = _is_closed(row)
         ts = _parse_ts(row.get("last_seen")) or _now()
         lat, lon = _num(row.get("latitude")), _num(row.get("longitude"))
         prev = _metric_prev("roads", key, "closed")

@@ -1043,6 +1043,26 @@ what should I be watching* — and is useful **on its own, before anyone generat
   `storm_cells` is a wedged server waiting to happen, and the dev DB is far too small to
   reveal it.
 
+## POSTMORTEM — the VPS was CPU-limited by its host (2026-12-29, fixed 2026-12-30)
+- **What happened.** `run_web.py` sat at ~170% CPU and Hostinger throttled the VPS. Over 100% is possible
+  under the GIL because SQLite releases it while it scans. Measured on a synthetic 5-month DB (3 M flood
+  readings, 15,000 road disruptions); the shares on the real server were not measured.
+- **Cause 1, with nobody watching: `intel_feed._detect_roads`** queried `intel_metrics` twice for EVERY road
+  disruption ever stored, each on a new connection: 56 s of CPU on a 60 s pass. Now one query
+  (`_metric_prev_all`) and finished roads are skipped: 0.19 s. `_detect_weather` likewise.
+- **Cause 2, per open tab: "latest reading per gauge" as `MAX(timestamp) ... GROUP BY station_name`** reads the
+  whole of `flood_observations` (1.5 s). The ticker did it on every tab's 20 s tick, on every page. Use
+  **`flood.data.latest_readings()`**, which seeks through the expression index (7 ms, same answers); a test bans
+  the old query. `idx_flood_obs_ts` (timestamp) serves "every gauge since T". `flooding_station_count` loaded
+  every reading into pandas (7.4 s).
+- **`app/shared_cache.shared(seconds)`**: one result for all viewers. Used by the ticker + sidebar log, the sound
+  events and the /fire and /roads trend history. Anything on a timer that is the same for every tab belongs in it.
+- **Trend charts** sent every 3-minute cycle ever recorded (13 MB per viewer per minute on /fire).
+  `ui.thin_history`: the last day in full, older as the peak of each bucket. `power_data.load_timeseries(last=)`.
+- **Rule for timers:** cost must not grow with stored history or with open tabs. Per-row queries over an UPSERT
+  table that is never pruned (`road_disruptions`, `fire_incidents`) are as bad as a table scan.
+- `/admin/cpu?seconds=20` says what is busy on the real server. Tests: `tests/test_cpu_cost.py`.
+
 ## Feedback form — bug reports & suggestions (built 2026-08-24)
 - **Shell-level, not a page.** `app/feedback_ui.py` mounts a floating **Feedback** button and its
   modal in `factory._shell_layout`, so a bug is reported from wherever it was found and the form

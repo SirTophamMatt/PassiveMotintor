@@ -1,6 +1,7 @@
 # Passive Monitor — Copyright (c) 2026 SirTophamMatt. All rights reserved.
 """Overview page: cross-module KPIs, collector status, EM-COP quick-launch,
 plus at-a-glance power trends, the outage map, and flooding-station graphs."""
+import pandas as pd
 from dash import Input, Output, dcc, html
 
 from app import auth, ui
@@ -346,7 +347,8 @@ def register_callbacks(app):
         dark = bool(dark)
 
         # Power: Past Hour + Past Week trends
-        df = power_data.load_timeseries()
+        df = power_data.load_timeseries(
+            last=pd.Timedelta(days=7))
         if df.empty:
             trends = [html.Div("No power data yet — start collection on the "
                                "Power page.", className="muted")]

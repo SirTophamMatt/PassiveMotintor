@@ -32,7 +32,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from dash import Input, Output, State, dcc, html
 
-from app import basemap, database, map_icons, shell, situation
+from app import basemap, map_icons, shell, situation
 from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
 from app.modules.roads import data as roads_data
@@ -179,14 +179,7 @@ def compute(now=None):
     snap = {"at": now, "flooding": [], "near": [], "map": pd.DataFrame(),
             "ok": True}
     try:
-        latest = database.read_df(
-            "SELECT o.station_name, o.height_m, o.catchment, o.ts, "
-            "g.latitude, g.longitude "
-            "FROM (SELECT station_name, height_m, catchment, "
-            "      MAX(timestamp) AS ts FROM flood_observations "
-            "      GROUP BY station_name) o "
-            "LEFT JOIN gauge_coords g "
-            "  ON g.station_key = LOWER(TRIM(o.station_name))")
+        latest = flood_data.located(flood_data.latest_readings(), how="left")
         if not latest.empty:
             flooding, near, map_df = classify_gauges(
                 latest, flood_data.load_flood_levels(), now)

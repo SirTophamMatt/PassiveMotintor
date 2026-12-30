@@ -27,6 +27,7 @@ from dash import Input, Output, html
 from app import database
 from app.modules.fire import data as fire_data
 from app.modules.flood import data as flood_data
+from app.shared_cache import shared
 
 log = logging.getLogger(__name__)
 
@@ -153,9 +154,7 @@ def _flood_crossing_items(now, cutoff):
     levels = flood_data.load_flood_levels()
     if not levels:
         return []
-    latest = database.read_df(
-        "SELECT station_name, height_m, MAX(timestamp) AS ts "
-        "FROM flood_observations GROUP BY station_name")
+    latest = flood_data.latest_readings()
     items = []
     for _, row in latest.iterrows():
         lv = levels.get(str(row["station_name"]).strip().lower())
@@ -164,16 +163,21 @@ def _flood_crossing_items(now, cutoff):
         if priority >= 4 or lv is None or pd.isna(lv.get("minor")):
             continue
         station = row["station_name"]
+        latest_ts = _parse_ts(row["ts"])
+        if latest_ts is None or latest_ts < cutoff:
+            continue    # nothing read inside the window, so nothing crossed in it
+        key = str(station).strip().lower()
+        # Newest first, so this stops at the last reading below Minor.
         below = database.read_df(
-            "SELECT MAX(timestamp) AS t FROM flood_observations "
-            "WHERE station_name = ? AND height_m < ?",
-            [station, float(lv["minor"])])
+            "SELECT timestamp AS t FROM flood_observations "
+            "WHERE LOWER(TRIM(station_name)) = ? AND height_m < ? "
+            "ORDER BY timestamp DESC LIMIT 1", [key, float(lv["minor"])])
         last_below = below.iloc[0]["t"] if not below.empty else None
         if last_below:
             crossed = database.read_df(
                 "SELECT MIN(timestamp) AS t FROM flood_observations "
-                "WHERE station_name = ? AND timestamp > ?",
-                [station, last_below])
+                "WHERE LOWER(TRIM(station_name)) = ? AND timestamp > ?",
+                [key, last_below])
             crossing_ts = _parse_ts(crossed.iloc[0]["t"] if not crossed.empty
                                     else None)
         else:
@@ -222,6 +226,24 @@ def render_ticker(items, emergency):
     return [html.Div(label, className="ticker-label"), track], cls
 
 
+@shared(seconds=15)
+def shell_state():
+    """(sidebar rows, ticker children, ticker class), built once per tick for
+    ALL viewers. Every open tab on every page asks for it every 20 s, so its
+    cost must not depend on how many tabs are open."""
+    try:
+        log_rows = incident_log()
+    except Exception:
+        log.exception("Sidebar incident log failed")
+        log_rows = []
+    try:
+        items, emergency = ticker_state()
+    except Exception:
+        log.exception("Ticker refresh failed")
+        items, emergency = [], False
+    return (log_rows, *render_ticker(items, emergency))
+
+
 def register_callbacks(app):
     @app.callback(
         Output("sidebar-live-log", "children"),
@@ -229,15 +251,4 @@ def register_callbacks(app):
         Output("news-ticker", "className"),
         Input("live-tick", "n_intervals"))
     def refresh(_):
-        try:
-            log_rows = incident_log()
-        except Exception:
-            log.exception("Sidebar incident log failed")
-            log_rows = []
-        try:
-            items, emergency = ticker_state()
-        except Exception:
-            log.exception("Ticker refresh failed")
-            items, emergency = [], False
-        children, cls = render_ticker(items, emergency)
-        return log_rows, children, cls
+        return shell_state()
