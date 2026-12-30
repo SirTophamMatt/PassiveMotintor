@@ -12,7 +12,7 @@ import base64
 import datetime
 import logging
 
-from dash import Input, Output, State, ctx, dash_table, dcc, html, no_update
+from dash import ALL, Input, Output, State, ctx, dash_table, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from app import fire_season, ui
@@ -104,11 +104,34 @@ def body():
         ], className="panel"),
 
         html.Div([
-            html.H4("Correct a record"),
-            html.P("Corrections never change what the source published: they are "
-                   "stored beside it with a reason, shown as corrections, and can be "
-                   "revoked.", className="muted"),
+            html.H4("Amend a day"),
+            html.P("Choose the day, change any ratings or Total Fire Bans, give a reason "
+                   "and save. Only what you change is saved. What CFA published is kept, "
+                   "and your amendment stays in force until you revoke it below, even if "
+                   "CFA's feed changes later.", className="muted"),
             html.Div([
+                html.Div(dcc.DatePickerSingle(id="fdr-day-date", date=t.isoformat(),
+                                              display_format="DD/MM/YYYY"),
+                         style={"width": "190px"}),
+                html.Button("Set blank bans to No", id="fdr-day-no", className="btn"),
+            ], className="stats-filters", style={"alignItems": "center"}),
+            dcc.Store(id="fdr-day-base"),
+            html.Div(id="fdr-day-rows", className="stats-filters fdr-day"),
+            html.Div([
+                dcc.Input(id="fdr-day-reason", maxLength=500, className="text-input",
+                          placeholder="Reason (required), e.g. TFB missed by the feed",
+                          style={"flex": "1 1 280px", "maxWidth": "460px"}),
+                html.Button("Save amendments", id="fdr-day-save",
+                            className="btn btn-primary"),
+            ], style={"display": "flex", "gap": "8px", "flexWrap": "wrap"}),
+            html.Div(id="fdr-day-msg", className="muted", role="status",
+                     style={"marginTop": "6px"}),
+        ], className="panel"),
+
+        html.Div([
+            html.H4("Amendments in force"),
+            html.Details([html.Summary("Amend one value, Multi Day or a comment"),
+                          html.Div([
                 dcc.DatePickerSingle(id="fdr-ovr-date", date=t.isoformat(),
                                      display_format="DD/MM/YYYY"),
                 dcc.Dropdown(id="fdr-ovr-field", clearable=False, value="rating",
@@ -128,7 +151,7 @@ def body():
                 html.Button("Save correction", id="fdr-ovr-save", className="btn btn-primary"),
             ], className="stats-filters",
                 style={"display": "flex", "gap": "8px", "flexWrap": "wrap",
-                       "alignItems": "center"}),
+                       "alignItems": "center", "marginTop": "8px"})]),
             html.Div(id="fdr-ovr-msg", className="muted", style={"margin": "6px 0"}),
             _static_table("fdr-ovr-table", OVR_COLS),
             html.Button("Revoke selected", id="fdr-ovr-revoke", className="btn",
@@ -367,6 +390,76 @@ def plan_view(res):
     return html.Div(out)
 
 
+def day_values(rec):
+    """{district: [rating, ban]} the day's form starts from. Only what is
+    confirmed: an early forecast is shown, but choosing the same value records it."""
+    return {k: [model.display(dd.latest) if dd.state == "confirmed" and dd.latest else None,
+                dd.tfb if dd.tfb_state == "confirmed" else None]
+            for k, dd in rec.districts.items()}
+
+
+def day_form(rec):
+    base = day_values(rec)
+
+    def source(dd):
+        if dd.state == "confirmed":
+            text = resolve.SOURCE_LABEL.get(dd.source, dd.source)
+        else:
+            text = {"preliminary": f"only an early forecast ({model.display(dd.latest)})",
+                    "conflict": "CFA's feeds disagree",
+                    "unrecognised": "CFA's value was not understood"}.get(
+                        dd.state, "no rating collected")
+        if dd.tfb_state == "confirmed":
+            other = resolve.SOURCE_LABEL.get(dd.tfb_source, dd.tfb_source)
+            return text if other == text else f"{text}; ban: {other}"
+        return text + "; ban not known"
+    rows = []
+    for k in model.DISTRICTS:
+        rating, ban = base[k]
+        choices = list(model.RATINGS) + ([rating] if rating and rating not in model.RATINGS
+                                         else [])
+        rows.append(html.Div([
+            html.B(k),
+            dcc.Dropdown(id={"type": "fdr-day-rating", "k": k}, value=rating, clearable=False,
+                         searchable=False, options=choices, placeholder="Not recorded"),
+            dcc.RadioItems(id={"type": "fdr-day-ban", "k": k}, value=ban, inline=True,
+                           options=[{"label": "Yes", "value": "YES"},
+                                    {"label": "No", "value": "NO"}],
+                           className="fdr-day-ban"),
+            html.Span(source(rec.districts[k]), className="muted"),
+        ], className="fdr-day-row"))
+    head = html.Div([html.Span(x) for x in ("District", "Rating", "Total Fire Ban",
+                                            "Where it came from")],
+                    className="fdr-day-row fdr-day-head muted")
+    return [head] + rows
+
+
+def save_day(d, base, ratings, bans, reason):
+    """Store what differs from the values the form was loaded with -> message.
+    ratings / bans: {district: value}."""
+    changes = []
+    for i, (field, new) in enumerate((("rating", ratings), ("tfb", bans))):
+        for k in model.DISTRICTS:
+            v = new.get(k)
+            if v and v != (base.get(k) or [None, None])[i]:
+                changes.append((k, field, v))
+    if not changes:
+        return "Nothing to save: no values were changed."
+    if not (reason or "").strip():
+        return "Not saved: give a reason first."
+    for k, field, v in changes:                 # all or nothing
+        err = store.validate_override(d, k, field, v)[1]
+        if err:
+            return "Not saved: " + err
+    for k, field, v in changes:
+        store.add_override(d, k, field, v, reason, entered_by="intel")
+    fire_season.clear_cache()
+    n = {f: sum(c[1] == f for c in changes) for f in ("rating", "tfb")}
+    parts = [f"{n[f]} {word}{'' if n[f] == 1 else 's'}" for f, word in
+             (("rating", "rating"), ("tfb", "Total Fire Ban value")) if n[f]]
+    return "Saved for %s: %s." % (model.as_date(d).strftime("%d/%m/%Y"), " and ".join(parts))
+
+
 def import_view(r):
     """What filling gaps from an uploaded workbook would do."""
     if r.error:
@@ -478,11 +571,57 @@ def register_callbacks(app):
         return df.to_dict("records"), keep or [], msg
 
     @app.callback(
+        Output("fdr-day-rows", "children"),
+        Output("fdr-day-base", "data"),
+        Input("fdr-day-date", "date"),
+        Input("fdr-ovr-msg", "children"))      # reload after a save or a revoke
+    def day_load(d, _m):
+        _guard()
+        if not d:
+            raise PreventUpdate
+        rec = resolve.resolve_day(d)
+        # The day travels with the values, so a save can only be for this day.
+        return day_form(rec), {"date": model.as_date(d).isoformat(),
+                               "values": day_values(rec)}
+
+    @app.callback(
+        Output({"type": "fdr-day-ban", "k": ALL}, "value"),
+        Input("fdr-day-no", "n_clicks"),
+        State({"type": "fdr-day-ban", "k": ALL}, "value"),
+        prevent_initial_call=True)
+    def day_no(n, values):
+        _guard()
+        if not n:
+            raise PreventUpdate
+        return [v or "NO" for v in values]
+
+    @app.callback(
+        Output("fdr-day-msg", "children"),
+        Output("fdr-day-reason", "value"),
+        Input("fdr-day-save", "n_clicks"),
+        State("fdr-day-base", "data"),
+        State({"type": "fdr-day-rating", "k": ALL}, "value"),
+        State({"type": "fdr-day-rating", "k": ALL}, "id"),
+        State({"type": "fdr-day-ban", "k": ALL}, "value"),
+        State({"type": "fdr-day-ban", "k": ALL}, "id"),
+        State("fdr-day-reason", "value"),
+        prevent_initial_call=True)
+    def day_save(n, base, ratings, rating_ids, bans, ban_ids, reason):
+        _guard()
+        if not n or not base:
+            raise PreventUpdate
+        msg = save_day(base["date"], base["values"],
+                       {i["k"]: v for i, v in zip(rating_ids, ratings)},
+                       {i["k"]: v for i, v in zip(ban_ids, bans)}, reason)
+        return msg, "" if msg.startswith("Saved") else no_update
+
+    @app.callback(
         Output("fdr-ovr-msg", "children"),
         Output("fdr-ovr-table", "data"),
         Output("fdr-ovr-table", "selected_rows"),
         Input("fdr-ovr-save", "n_clicks"),
         Input("fdr-ovr-revoke", "n_clicks"),
+        Input("fdr-day-msg", "children"),
         State("fdr-ovr-date", "date"),
         State("fdr-ovr-district", "value"),
         State("fdr-ovr-field", "value"),
@@ -490,9 +629,11 @@ def register_callbacks(app):
         State("fdr-ovr-reason", "value"),
         State("fdr-ovr-table", "selected_rows"),
         State("fdr-ovr-table", "data"))
-    def overrides(save, revoke, d, district, field, value, reason, selected, data):
+    def overrides(save, revoke, day_msg, d, district, field, value, reason, selected, data):
         _guard()
         msg = ""
+        if ctx.triggered_id == "fdr-day-msg" and not str(day_msg).startswith("Saved"):
+            raise PreventUpdate                 # nothing changed: keep what is typed
         if ctx.triggered_id == "fdr-ovr-save" and save:
             ok, msg = store.add_override(d, district, field, value, reason,
                                          entered_by="intel")
@@ -501,10 +642,11 @@ def register_callbacks(app):
         elif ctx.triggered_id == "fdr-ovr-revoke" and revoke and selected and data:
             for i in selected:
                 store.revoke_override(data[i]["id"])
-            msg = f"{len(selected)} correction(s) revoked."
+            msg = f"{len(selected)} amendment(s) revoked."
+        fire_season.clear_cache()
         df = store.overrides()
         if df.empty and not msg:
-            msg = "No corrections in force."
+            msg = "No amendments in force."
         return msg, df.to_dict("records"), []
 
     @app.callback(
